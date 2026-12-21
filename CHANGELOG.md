@@ -6,6 +6,8 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-21
+
 ### Added
 
 - Filter elements on the lite cores: 28 standard and 8 extended elements, list sizes set in RXGFC. (F2, F3, R5)
