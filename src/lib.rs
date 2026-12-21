@@ -5,7 +5,6 @@ pub mod config;
 pub mod message_ram_builder;
 
 pub mod fdcan;
-#[cfg(feature = "h7")]
 pub mod filter;
 pub mod pac;
 pub mod util;
@@ -26,7 +25,6 @@ pub use fdcan::{
     FdCanInstances, InternalLoopbackMode, NormalOperationMode, Operating, PoweredDownMode,
     RestrictedOperationMode, TestMode, TxPinControl,
 };
-#[cfg(feature = "h7")]
 pub use filter::{ExtendedFilter, FilterAction, FilterMatch, StandardFilter};
 pub use id::{ExtendedId, Id, StandardId};
 pub use interrupt::{InterruptLine, Interrupts, on_interrupt};

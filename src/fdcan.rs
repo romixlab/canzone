@@ -400,6 +400,11 @@ impl FdCanInstances {
 }
 
 impl<M> FdCan<M> {
+    /// The FDCAN instance this driver holds, e.g. for a wrapper that routes the instance's interrupt to its wakers.
+    pub const fn instance(&self) -> FdCanInstance {
+        self.instance
+    }
+
     #[inline]
     fn check_core(&self) -> Result<(), Error> {
         if self.can.endn().read().0 != 0x87654321_u32 {

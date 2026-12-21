@@ -49,7 +49,7 @@ Custom boards are named `BnnnR` (number + revision letter). Pinouts and hardware
 | ID | Feature | Status | An | No | Tests | Notes |
 |---|---|---|---|---|---|---|
 | P1 | H7 support (`h7`) | 🟡 Partial | ● | ● | – | Builds. See the per-feature status below. |
-| P2 | G0 support (`g0`) | 🔴 Broken | ○ | ● | H (regs) | Builds on thumbv7em only. On the real target (thumbv6m) `static_cell` needs CAS, so it only works if the user enables `portable-atomic/critical-section`. `g0,embassy` builds (fixed with I1). Now uses the lite register map (`pac::fdcan_v1`), so the register accesses that exist are correct (global filter goes to RXGFC, BRSE, IR/IE masks). Still missing for lite: RXGFC LSS/LSE/F0OM/F1OM, the fixed RAM layout (no `MessageRamLayout`), ILS group semantics in the API. |
+| P2 | G0 support (`g0`) | 🔴 Broken | ○ | ● | H (regs) | Builds on thumbv7em only. On the real target (thumbv6m) `static_cell` needs CAS, so it only works if the user enables `portable-atomic/critical-section`. `g0,embassy` builds (fixed with I1). Now uses the lite register map (`pac::fdcan_v1`), so the register accesses that exist are correct (global filter goes to RXGFC, BRSE, IR/IE masks). Still missing for lite: RXGFC F0OM/F1OM, the fixed RAM layout (no `MessageRamLayout`), ILS group semantics in the API. RXGFC LSS/LSE: F2, F3. |
 | P3 | G4 support (`g4`) | ⬜ Not started | ○ | ● | – | Feature flag exists, no `mapping`/RCC → does not compile. |
 | P4 | L5 support (`l5`) | ⬜ Not started | ○ | ○ | – | Feature flag exists, does not compile. |
 | P4a | H5 support (`h5`) | ⬜ Not started | ● | ● | – | Intended target (FDCAN lite). No feature flag, mapping or RCC yet. H533: FDCAN1 @ 0x4000_A400, FDCAN2 @ 0x4000_A800, RAM blocks @ 0x4000_AC00 / 0x4000_AF50 (stm32-data). Test board: NUCLEO-H533RE. |
@@ -122,6 +122,7 @@ To do:
 | M7 | Shared H7 resources: CKDIV (FDCAN1 only), CCU | ⬜ Not started | ○ | ○ | – | `clock_divider` is stored in the config but never applied. |
 | M8 | Sleep / wake-up | ⬜ Not started | ○ | ○ | – | |
 | M9 | Time-triggered CAN (TTCAN, FDCAN1 on H7) | 💭 Idea | ○ | ○ | – | The builder already reserves trigger memory. |
+| M10 | `FdCan::instance()`: which instance a driver holds | ✅ Done | ● | ● | H | In every mode, so a wrapper (wire_weaver_can_mcan) can route the instance's interrupt to its wakers without being told the instance. Host test in `filter` (`lite_list_sizes_in_rxgfc`). |
 
 ## 3. Message RAM
 
@@ -131,7 +132,7 @@ To do:
 | R2 | Apply layout to registers (`set_layout`) | 🟡 Partial | ● | ● | – | Writes start addresses / sizes / element sizes; rejects a layout built for another instance (`WrongInstance`); TTTMC only on FDCAN1. Missing: FIFO watermark (X4), FIFO mode (X5), TX FIFO vs queue mode (TFQM), TX event FIFO watermark. |
 | R3 | Re-layout one instance / recombine layouts | ⬜ Not started | ○ | ○ | – | The `todo!()` stubs `relayout()` / `recombine()` were removed. Layouts now carry their region (`start_addr..end_addr`), which a re-layout can build on. |
 | R4 | Zero message RAM (ECC init), only the instance's own region | ✅ Done | ● | ● | H (G0 region) | H7: `set_layout` zeroes the layout's region when the layout changes (re-applying the same layout on mode transitions keeps filters / TX buffers written in Config mode). Lite: entering Config zeroes the instance's fixed 212-word block (FDCAN2 at +0x350, matches stm32-data). Needs HIL (two instances, Q5). Open: `FDCAN_MSGRAM_LEN_WORDS = 512` on G0 vs. 2 × 212 used words, check against RM0444. |
-| R5 | G0/G4 fixed layout support | 🟡 Partial | ○ | ● | HIL (B129A) | Fixed 212-word block per instance (`lite` offsets in `message_ram_layout.rs`): RX FIFO0/1 (3 elements each) and the 3-element TX FIFO are accessed; no filters yet (everything is accepted into FIFO0 as non-matching), no TX event FIFO. 64-byte elements always. |
+| R5 | G0/G4 fixed layout support | 🟡 Partial | ○ | ● | HIL (B129A) | Fixed 212-word block per instance (`lite` offsets in `message_ram_layout.rs`): RX FIFO0/1 (3 elements each), the 3-element TX FIFO and the filter lists (F2, F3) are accessed; no TX event FIFO. 64-byte elements always. |
 | R6 | Bounds-checked element access helpers | 🟡 Partial | ● | ● | H, HIL (B135B) | Dedicated TX buffers and RX FIFO elements: offset = start + idx × element size, index (and instance for TX) checked. Filter / RX buffer / TX event accessors missing (come with F2, Y2, X5). |
 
 ## 4. Transmit
@@ -166,8 +167,8 @@ To do:
 | ID | Feature | Status | An | No | Tests | Notes |
 |---|---|---|---|---|---|---|
 | F1 | Global filter (non-matching std/ext, reject remote) | ✅ Done | ● | ● | HIL (B135B) | H7 GFC, lite RXGFC. Fixed 2026-10-01: `set_global_filter` didn't store the filter in the config, so the next mode transition re-applied the old one (found by `hil/b135` `loopback` `global_filter_routes_to_fifo1`). Reject-remote not tested. |
-| F2 | Standard ID filter elements | ✅ Done | ○ | ● | H, HIL prepared | H7: `StandardFilter` (`FilterMatch` range / dual / mask, `FilterAction` FIFO 0/1, reject, priority), `set_standard_filter(index, Option<_>)` in Config mode, bounds-checked against the layout. Encoding host-tested against the Bosch element layout. HIL `runtime` `filter_elements` built, not run. Lite cores: not yet (fixed list at word 0, needs RXGFC.LSS). |
-| F3 | Extended ID filter elements + XIDAM mask | 🟡 Partial | ○ | ● | H, HIL prepared | H7: `ExtendedFilter`, `set_extended_filter`, same as F2; ranges use EFT = 11 (no XIDAM). XIDAM itself isn't configurable (reset value: all 29 bits). Lite: not yet. |
+| F2 | Standard ID filter elements | ✅ Done | ○ | ● | H, HIL prepared | H7: `StandardFilter` (`FilterMatch` range / dual / mask, `FilterAction` FIFO 0/1, reject, priority), `set_standard_filter(index, Option<_>)` in Config mode, bounds-checked against the layout. Encoding host-tested against the Bosch element layout. HIL `runtime` `filter_elements` built, not run. Lite (G0; G4 once its feature exists): the fixed list of 28 at the start of the instance's block, always used in full (RXGFC.LSS = 28 from `apply_config`); elements not written are disabled because entering Config from power-down zeroes the block. Host tests: list offsets per instance, RXGFC value. HIL `hil/b129` `loopback` `filter_elements` built, not run (2026-12-21). |
+| F3 | Extended ID filter elements + XIDAM mask | 🟡 Partial | ○ | ● | H, HIL prepared | H7: `ExtendedFilter`, `set_extended_filter`, same as F2; ranges use EFT = 11 (no XIDAM). XIDAM itself isn't configurable (reset value: all 29 bits). Lite: the fixed list of 8 after the standard list, RXGFC.LSE = 8, as F2; `filter_counts` gives (28, 8), so a WireWeaver node's two mask filters (wire_weaver_can_mcan `set_filters`) fit. |
 | F4 | High-priority message handling (HPM, HPMS) | 💭 Idea | ○ | ○ | – | |
 
 ## 7. Interrupts and async
