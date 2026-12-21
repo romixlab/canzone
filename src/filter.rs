@@ -1,12 +1,22 @@
-//! Standard and extended ID filter elements (FEATURES.md F2, F3), H7 only: written into the filter lists of the
-//! instance's message RAM layout (SIDFC / XIDFC) in Config mode.
+//! Standard and extended ID filter elements (FEATURES.md F2, F3), written in Config mode into the filter lists of
+//! the instance's message RAM.
+//!
+//! - H7: the lists of the instance's message RAM layout (SIDFC / XIDFC).
+//! - Lite cores (G0, G4): the fixed lists at the start of the instance's block, 28 standard and 8 extended
+//!   elements (RM0444 36.3.11, 36.3.12). Both lists are always used in full (RXGFC.LSS = 28, LSE = 8, see
+//!   [FilterLists::LITE_STANDARD]); an element not written is disabled, because Config mode zeroes the block when
+//!   it leaves power-down.
 //!
 //! Filters are checked in list order and the first enabled element that matches decides (Bosch M_CAN user
 //! manual, "Acceptance Filtering"). Frames no element matches go where the [GlobalFilter](crate::config::GlobalFilter)
 //! sends them. The index of the matching element is reported with each received frame
 //! ([RxFrameHeader::filter_index](crate::RxFrameHeader)), counted in the standard or the extended list.
 
+#[cfg(not(feature = "h7"))]
+use crate::fdcan::FdCanInstance;
 use crate::fdcan::{ConfigMode, Error, FdCan};
+#[cfg(feature = "h7")]
+use crate::message_ram_layout::MessageRamLayout;
 use crate::pac::message_ram::{
     ExtendedFilterElementF0, ExtendedFilterElementF1, StandardFilterConfiguration,
     StandardFilterElement, StandardFilterType,
@@ -122,21 +132,82 @@ impl ExtendedFilter {
     }
 }
 
+/// Where the two filter lists of an instance lie in the message RAM (word offsets) and how many elements each holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FilterLists {
+    standard_addr: usize,
+    standard_len: u8,
+    extended_addr: usize,
+    extended_len: u8,
+}
+
+impl FilterLists {
+    /// Standard filter elements of a lite core (RXGFC.LSS: values above 28 read as 28).
+    #[cfg(not(feature = "h7"))]
+    pub(crate) const LITE_STANDARD: u8 = 28;
+    /// Extended filter elements of a lite core (RXGFC.LSE: values above 8 read as 8).
+    #[cfg(not(feature = "h7"))]
+    pub(crate) const LITE_EXTENDED: u8 = 8;
+
+    /// The lists of `layout`.
+    #[cfg(feature = "h7")]
+    pub(crate) const fn of_layout(layout: &MessageRamLayout) -> Self {
+        Self {
+            standard_addr: layout.eleven_bit_filters_addr as usize,
+            standard_len: layout.eleven_bit_filters_len,
+            extended_addr: layout.twenty_nine_bit_filters_addr as usize,
+            extended_len: layout.twenty_nine_bit_filters_len,
+        }
+    }
+
+    /// The fixed lists of `instance` on a lite core: the standard list at the start of its block (FLSSA), the
+    /// extended list right after it (FLESA).
+    #[cfg(not(feature = "h7"))]
+    pub(crate) const fn lite(instance: FdCanInstance) -> Self {
+        let start = crate::message_ram_layout::lite_region(instance).start;
+        Self {
+            standard_addr: start,
+            standard_len: Self::LITE_STANDARD,
+            extended_addr: start + Self::LITE_STANDARD as usize,
+            extended_len: Self::LITE_EXTENDED,
+        }
+    }
+
+    /// Word offset of standard element `index`.
+    fn standard(&self, index: u8) -> Result<usize, Error> {
+        if index >= self.standard_len {
+            return Err(Error::FilterIndexOutOfRange);
+        }
+        Ok(self.standard_addr + index as usize)
+    }
+
+    /// Word offset of the first word of extended element `index` (two words each).
+    fn extended(&self, index: u8) -> Result<usize, Error> {
+        if index >= self.extended_len {
+            return Err(Error::FilterIndexOutOfRange);
+        }
+        Ok(self.extended_addr + 2 * index as usize)
+    }
+}
+
 impl FdCan<ConfigMode> {
-    /// Writes standard filter element `index` (`None` disables it). [Error::FilterIndexOutOfRange] if the layout
-    /// has fewer standard filters. Apply the layout ([FdCan::set_layout] / [FdCan::apply_config]) first: a new
-    /// layout zeroes its RAM, which disables every element.
+    fn filter_lists(&self) -> FilterLists {
+        #[cfg(feature = "h7")]
+        return FilterLists::of_layout(&self.config.layout);
+        #[cfg(not(feature = "h7"))]
+        return FilterLists::lite(self.instance);
+    }
+
+    /// Writes standard filter element `index` (`None` disables it). [Error::FilterIndexOutOfRange] if the list
+    /// has fewer elements ([FdCan::filter_counts]). On H7, apply the layout ([FdCan::set_layout] /
+    /// [FdCan::apply_config]) first: a new layout zeroes its RAM, which disables every element.
     pub fn set_standard_filter(
         &mut self,
         index: u8,
         filter: Option<StandardFilter>,
     ) -> Result<(), Error> {
-        let layout = &self.config.layout;
-        if index >= layout.eleven_bit_filters_len {
-            return Err(Error::FilterIndexOutOfRange);
-        }
+        let offset = self.filter_lists().standard(index)?;
         let word = StandardFilter::element(filter.as_ref())?;
-        let offset = layout.eleven_bit_filters_addr as usize + index as usize;
         // SAFETY: inside this instance's standard filter list, which lies inside the message RAM.
         unsafe {
             crate::pac::FDCAN_MSGRAM_ADDR
@@ -152,12 +223,8 @@ impl FdCan<ConfigMode> {
         index: u8,
         filter: Option<ExtendedFilter>,
     ) -> Result<(), Error> {
-        let layout = &self.config.layout;
-        if index >= layout.twenty_nine_bit_filters_len {
-            return Err(Error::FilterIndexOutOfRange);
-        }
+        let offset = self.filter_lists().extended(index)?;
         let words = ExtendedFilter::element(filter.as_ref())?;
-        let offset = layout.twenty_nine_bit_filters_addr as usize + 2 * index as usize;
         // SAFETY: inside this instance's extended filter list, which lies inside the message RAM.
         unsafe {
             let element = crate::pac::FDCAN_MSGRAM_ADDR.add(offset);
@@ -167,12 +234,10 @@ impl FdCan<ConfigMode> {
         Ok(())
     }
 
-    /// Number of standard and extended filter elements in the layout.
+    /// Number of standard and extended filter elements: those of the layout on H7, 28 and 8 on the lite cores.
     pub fn filter_counts(&self) -> (u8, u8) {
-        (
-            self.config.layout.eleven_bit_filters_len,
-            self.config.layout.twenty_nine_bit_filters_len,
-        )
+        let lists = self.filter_lists();
+        (lists.standard_len, lists.extended_len)
     }
 }
 
@@ -275,5 +340,65 @@ mod tests {
             action: FilterAction::Reject,
         };
         assert_eq!(ExtendedFilter::element(Some(&f)), Err(Error::InvalidFilter));
+    }
+
+    /// H7: the lists come from the layout, bounded by its lengths.
+    #[cfg(feature = "h7")]
+    #[test]
+    fn layout_lists() {
+        let layout = MessageRamLayout {
+            eleven_bit_filters_addr: 5,
+            eleven_bit_filters_len: 2,
+            twenty_nine_bit_filters_addr: 7,
+            twenty_nine_bit_filters_len: 1,
+            ..MessageRamLayout::default()
+        };
+        let lists = FilterLists::of_layout(&layout);
+        assert_eq!(lists.standard(0), Ok(5));
+        assert_eq!(lists.standard(1), Ok(6));
+        assert_eq!(lists.standard(2), Err(Error::FilterIndexOutOfRange));
+        assert_eq!(lists.extended(0), Ok(7));
+        assert_eq!(lists.extended(1), Err(Error::FilterIndexOutOfRange));
+    }
+
+    /// Lite: 28 standard elements of 1 word at the start of the instance's block (FLSSA), 8 extended elements of 2
+    /// words after them (FLESA), RX FIFO 0 right behind (RM0444 36.3.3, message RAM organisation).
+    #[cfg(not(feature = "h7"))]
+    #[test]
+    fn lite_lists() {
+        use crate::message_ram_layout::lite;
+        let lists = FilterLists::lite(FdCanInstance::FdCan1);
+        assert_eq!(lists.standard(0), Ok(0));
+        assert_eq!(lists.standard(27), Ok(27));
+        assert_eq!(lists.standard(28), Err(Error::FilterIndexOutOfRange));
+        assert_eq!(lists.extended(0), Ok(0x070 / 4));
+        assert_eq!(lists.extended(7), Ok(0x070 / 4 + 14));
+        assert_eq!(lists.extended(8), Err(Error::FilterIndexOutOfRange));
+        assert_eq!(lists.extended(7).map(|w| w + 2), Ok(lite::RX_FIFO0));
+        // FDCAN2's block starts at 0x350 bytes.
+        let lists = FilterLists::lite(FdCanInstance::FdCan2);
+        assert_eq!(lists.standard(0), Ok(0x350 / 4));
+        assert_eq!(lists.extended(0), Ok(0x350 / 4 + 28));
+    }
+
+    /// Lite: leaving Config mode applies the config, which sets both list sizes in RXGFC (LSS [20:16], LSE
+    /// [27:24], RM0444 36.4.19); the driver reports the same counts.
+    #[cfg(not(feature = "h7"))]
+    #[test]
+    fn lite_list_sizes_in_rxgfc() {
+        use crate::fdcan::ConfigMode;
+        let mut regs = [0u32; 0x400 / 4];
+        let mut can: FdCan<ConfigMode> = FdCan {
+            // SAFETY: a zeroed buffer as large as the register block, alive for the whole test.
+            can: unsafe { crate::pac::fdcan::Fdcan::from_ptr(regs.as_mut_ptr() as *mut ()) },
+            instance: FdCanInstance::FdCan2,
+            config: crate::config::FdCanConfig::default(),
+            _mode: core::marker::PhantomData,
+        };
+        assert_eq!(can.instance(), FdCanInstance::FdCan2);
+        assert_eq!(can.filter_counts(), (28, 8));
+        can.apply_config(can.config).unwrap();
+        // the default global filter takes every non-matching frame into FIFO 0: ANFS = ANFE = 00
+        assert_eq!(regs[0x80 / 4], 28 << 16 | 8 << 24);
     }
 }

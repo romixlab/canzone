@@ -6,6 +6,11 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 ## [Unreleased]
 
+### Added
+
+- Filter elements on the lite cores: 28 standard and 8 extended elements, list sizes set in RXGFC. (F2, F3, R5)
+- `FdCan::instance()` returns the FDCAN instance a driver holds, in every mode. (M10)
+
 ## [0.2.1] - 2026-11-13
 
 ### Changed

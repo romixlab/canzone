@@ -1,4 +1,5 @@
-//! Internal loopback on FDCAN1 (FEATURES.md R5, Q4): the lite TX FIFO and RX FIFOs without a second node.
+//! Internal loopback on FDCAN1 (FEATURES.md R5, F2, F3, Q4): the lite TX FIFO, RX FIFOs and filter lists without a
+//! second node.
 //! Internal loopback doesn't drive the TX pin, so the bus may stay connected.
 #![no_std]
 #![no_main]
@@ -9,8 +10,12 @@ mod tests {
     use embassy_time::{Duration, block_for};
     use hil_b129::{Board, classic, pattern};
     use mcan::config::FrameTransmissionConfig;
+    use mcan::config::{GlobalFilter, NonMatchingFilter};
     use mcan::pac::message_ram::FrameFormat;
-    use mcan::{Error, ExtendedId, FdCan, Id, InternalLoopbackMode, RxFifo, StandardId, TxFrameHeader};
+    use mcan::{
+        Error, ExtendedFilter, ExtendedId, FdCan, FilterAction, FilterMatch, Id,
+        InternalLoopbackMode, RxFifo, StandardFilter, StandardId, TxFrameHeader,
+    };
 
     fn ids() -> [Id; 5] {
         // SAFETY: values are in range.
@@ -38,8 +43,17 @@ mod tests {
         can: &mut FdCan<InternalLoopbackMode>,
         buf: &mut [u8],
     ) -> (mcan::RxFrameHeader, usize) {
+        receive_from(can, RxFifo::Fifo0, buf)
+    }
+
+    /// Waits until a frame arrives in `fifo`.
+    fn receive_from(
+        can: &mut FdCan<InternalLoopbackMode>,
+        fifo: RxFifo,
+        buf: &mut [u8],
+    ) -> (mcan::RxFrameHeader, usize) {
         for _ in 0..100 {
-            if let Some(r) = defmt::unwrap!(can.receive_fifo(RxFifo::Fifo0, buf)) {
+            if let Some(r) = defmt::unwrap!(can.receive_fifo(fifo, buf)) {
                 return r;
             }
             block_for(Duration::from_micros(50));
@@ -124,5 +138,99 @@ mod tests {
             Err(Error::WrongDataSize)
         ));
         defmt::assert!(can.is_idle());
+    }
+
+    /// The fixed lite lists: elements at both ends of each list route, reject and report their index; frames no
+    /// element matches go by the global filter (F2, F3). Extended elements 0 and 7 are the two mask filters of
+    /// WireWeaver's Chorus node 16: `CanFilter::to_node(16)` and `CanFilter::MULTICAST` (groups and all).
+    #[test]
+    fn filter_elements(mut board: Board) {
+        let mut c = board.fdcan1_config();
+        defmt::assert_eq!(c.filter_counts(), (28, 8));
+        let sid = |raw| defmt::unwrap!(StandardId::new(raw));
+        let eid = |raw| defmt::unwrap!(ExtendedId::new(raw));
+        defmt::unwrap!(c.set_standard_filter(
+            0,
+            Some(StandardFilter {
+                matching: FilterMatch::Dual(sid(0x100), sid(0x101)),
+                action: FilterAction::Reject,
+            })
+        ));
+        defmt::unwrap!(c.set_standard_filter(
+            27,
+            Some(StandardFilter {
+                matching: FilterMatch::Range {
+                    from: sid(0x100),
+                    to: sid(0x1FF)
+                },
+                action: FilterAction::StoreInFifo1,
+            })
+        ));
+        defmt::unwrap!(c.set_extended_filter(
+            0,
+            Some(ExtendedFilter {
+                matching: FilterMatch::Mask {
+                    id: eid(0x0082_0000),
+                    mask: eid(0x008F_E000)
+                },
+                action: FilterAction::StoreInFifo0,
+            })
+        ));
+        defmt::unwrap!(c.set_extended_filter(
+            7,
+            Some(ExtendedFilter {
+                matching: FilterMatch::Mask {
+                    id: eid(0x008C_0000),
+                    mask: eid(0x008C_0000)
+                },
+                action: FilterAction::StoreInFifo1,
+            })
+        ));
+        defmt::assert_eq!(
+            c.set_standard_filter(28, None),
+            Err(Error::FilterIndexOutOfRange)
+        );
+        defmt::assert_eq!(
+            c.set_extended_filter(8, None),
+            Err(Error::FilterIndexOutOfRange)
+        );
+        c.set_global_filter(
+            GlobalFilter::reject_all().set_handle_standard_frames(NonMatchingFilter::IntoRxFifo0),
+        );
+        let mut can = defmt::unwrap!(c.into_internal_loopback());
+
+        // (id, FIFO, element index) for accepted frames, None for rejected ones
+        let cases: [(Id, Option<(RxFifo, Option<u8>)>); 7] = [
+            (Id::Standard(sid(0x101)), None),
+            (Id::Standard(sid(0x102)), Some((RxFifo::Fifo1, Some(27)))),
+            (Id::Standard(sid(0x200)), Some((RxFifo::Fifo0, None))),
+            // to node 16 from node 63; to all from node 63; to node 17; bit 23 clear (Cyphal) to node 16
+            (
+                Id::Extended(eid(0x0082_0FC0)),
+                Some((RxFifo::Fifo0, Some(0))),
+            ),
+            (
+                Id::Extended(eid(0x008F_EFC0)),
+                Some((RxFifo::Fifo1, Some(7))),
+            ),
+            (Id::Extended(eid(0x0082_2FC0)), None),
+            (Id::Extended(eid(0x0002_0FC0)), None),
+        ];
+        for (n, (id, expected)) in cases.into_iter().enumerate() {
+            defmt::unwrap!(can.transmit(classic(id), &pattern(n, 4)[..4]));
+            block_for(Duration::from_micros(500));
+            match expected {
+                None => {
+                    defmt::assert_eq!(can.rx_fifo_fill_level(RxFifo::Fifo0), 0);
+                    defmt::assert_eq!(can.rx_fifo_fill_level(RxFifo::Fifo1), 0);
+                }
+                Some((fifo, index)) => {
+                    let mut buf = [0u8; 8];
+                    let (h, _) = receive_from(&mut can, fifo, &mut buf);
+                    defmt::assert_eq!(h.id, id);
+                    defmt::assert_eq!(h.filter_index, index);
+                }
+            }
+        }
     }
 }

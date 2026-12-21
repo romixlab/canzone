@@ -768,6 +768,8 @@ impl FdCan<ConfigMode> {
         self.set_global_filter(config.global_filter);
         #[cfg(feature = "h7")]
         self.set_layout(config.layout)?;
+        #[cfg(not(feature = "h7"))]
+        self.use_lite_filter_lists();
         Ok(())
     }
 
@@ -915,6 +917,17 @@ impl FdCan<ConfigMode> {
             w.set_anfe(Anfe::from_bits(filter.handle_extended_frames as u8));
             w.set_rrfs(filter.reject_remote_standard_frames);
             w.set_rrfe(filter.reject_remote_extended_frames);
+        });
+    }
+
+    /// Lite cores: filters with the whole fixed lists, 28 standard and 8 extended elements (RXGFC.LSS, LSE; RM0444
+    /// 36.4.19). Elements not written are disabled, see [crate::filter].
+    #[cfg(not(feature = "h7"))]
+    fn use_lite_filter_lists(&mut self) {
+        use crate::filter::FilterLists;
+        self.can.rxgfc().modify(|w| {
+            w.set_lss(FilterLists::LITE_STANDARD);
+            w.set_lse(FilterLists::LITE_EXTENDED);
         });
     }
 
