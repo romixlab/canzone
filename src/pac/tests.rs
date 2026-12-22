@@ -291,3 +291,20 @@ mod rcc_g4 {
         assert_eq!(Fdcansel::HSE.to_bits(), 0b00);
     }
 }
+
+#[cfg(feature = "g4")]
+mod mapping_g4 {
+    //! RM0440 Rev 9 p. 85 and 86, table 3 "Memory map and peripheral register boundary addresses".
+    use crate::FdCanInstance;
+
+    #[test]
+    fn base_addresses() {
+        let regs = |instance: FdCanInstance| instance.regs().as_ptr() as usize;
+        assert_eq!(regs(FdCanInstance::FdCan1), 0x4000_6400);
+        assert_eq!(regs(FdCanInstance::FdCan2), 0x4000_6800);
+        assert_eq!(regs(FdCanInstance::FdCan3), 0x4000_6C00);
+        assert_eq!(crate::pac::FDCAN_MSGRAM_ADDR as usize, 0x4000_A400);
+        #[cfg(feature = "rcc")]
+        assert_eq!(crate::pac::RCC_REGISTER_BLOCK_ADDR as usize, 0x4002_1000);
+    }
+}
