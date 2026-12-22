@@ -45,6 +45,17 @@ pub fn init_clocks() -> embassy_stm32::Peripherals {
         divq: Some(PllDiv::DIV4),
         divr: None,
     });
+    // Not used, but the board's own firmware takes the FDCAN clock from PLL2_Q, and the FDCANSEL switch stays on that
+    // input over a system reset: until it has a clock, the FDCAN gets none and INIT never clears (docs of canzone's
+    // `Error::Timeout`).
+    config.rcc.pll2 = Some(Pll {
+        source: Pllsrc::HSE,
+        prediv: Pllm::DIV12,
+        mul: Plln::MUL128,
+        divp: None,
+        divq: Some(PllDiv::DIV4),
+        divr: None,
+    });
     config.rcc.voltage_scale = VoltageScale::Scale0;
     config.rcc.supply_config = SupplyConfig::DirectSMPS;
     config.rcc.sys = Sysclk::PLL1_P;

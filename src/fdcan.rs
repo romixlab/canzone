@@ -123,6 +123,13 @@ pub enum Error {
     ClockSourceIsDisabled,
     CoreCommunicationFailed,
     UnsupportedCoreVersion,
+    /// The controller didn't reach the requested mode in time.
+    ///
+    /// When no instance ever leaves Config mode on an H7, its kernel clock may be missing although the selected source
+    /// runs. The FDCANSEL switch needs a clock on both its old and its new input to change over (RM0468 Rev 3 p. 352),
+    /// and it stays on the old input over a system reset (seen on an STM32H725). So a firmware that takes the clock from
+    /// PLL1_Q gets none after one that took it from PLL2_Q, until PLL2_Q runs again or the power was off. Start the old
+    /// source too, or let the bootloader and all firmwares of a board use the same one.
     Timeout,
     /// Not all instances where returned to FdCanInstances prior to clock disabling (one clock feeds all instances).
     MissingInstance,

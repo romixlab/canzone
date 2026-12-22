@@ -36,6 +36,7 @@ All notable changes to this crate are recorded here, newest first. The format fo
 - HIL ID sweep: every standard ID and 135 extended ones, with and without filters, in loopback and between two boards. (Y7)
 - `hil/host`: a PC with a SocketCAN interface sends the ID sweep to a board or checks the board's. (Q6)
 - `configure_pins!(tx_open_drain: .., rx: ..)` connects an instance to a single-wire bus without transceivers. (I4, Q4a)
+- Docs of `Error::Timeout`: on H7 a changed FDCAN clock source needs the old one running, also after a reset. (M2)
 - `examples/g0_embassy`: loopback, single-wire and bus programs for NUCLEO-G0B1RE and B129A. (D2)
 
 ### Changed
