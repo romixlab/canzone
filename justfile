@@ -10,8 +10,8 @@ export NEXTEST_TEST_THREADS := if jobs != "" { jobs } else { env_var_or_default(
 default:
     @just --list
 
-# The tests. `just test`: all of them (test-all). `just test --changed`: only the crates changed against main and
-# those depending on them (through changedtests).
+# `--changed` runs only the crates changed against main and those depending on them, through changedtests
+# The tests: all of them (test-all), or with --changed only what changed
 test *flags:
     {{ if flags == "--changed" { "changedtests run" } else { just_executable() + " test-all " + flags } }}
 
@@ -21,8 +21,9 @@ test-all:
     cargo test --features g0
     cargo run --manifest-path tools/gen-pac/Cargo.toml -- --check
 
-# Format check and clippy without warnings, host and H7. The G0 library alone does not build for thumbv6m yet
-# (FEATURES.md P2); `just mcu` builds it there as the B129 firmware uses it.
+# The G0 library alone does not build for thumbv6m yet (FEATURES.md P2); `just mcu` builds it there as the B129
+# firmware uses it.
+# Format check and clippy without warnings, host and H7
 lint:
     cargo fmt --all --check
     cargo clippy --all-targets --features h7 -- -D warnings
