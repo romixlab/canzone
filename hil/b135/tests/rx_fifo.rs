@@ -3,6 +3,21 @@
 #![no_std]
 #![no_main]
 
+use cortex_m::peripheral::{SCB, SYST};
+use cortex_m_rt::exception;
+
+/// Pauses the thread, once per start of the timer.
+#[exception]
+fn SysTick() {
+    /// Core clock, interrupt on, counter stopped.
+    const STOPPED: u32 = 0b110;
+    // SAFETY: only stops the timer, which the test starts again after this handler ran.
+    unsafe { (*SYST::PTR).csr.write(STOPPED) };
+    // A short period may have ended again before the timer stopped.
+    SCB::clear_pendst();
+    hil_rx_fifo::pause();
+}
+
 #[cfg(test)]
 #[embedded_test::tests]
 mod tests {
@@ -13,6 +28,7 @@ mod tests {
     use canzone::{
         DataFieldSize, FdCan, InternalLoopbackMode, Interrupts, RxFifo, RxFifoConfig, RxFifoMode,
     };
+    use cortex_m::peripheral::syst::SystClkSource;
     use hil_b135::{Board, fdcan1_config, fifo_layout};
     use hil_rx_fifo as checks;
 
@@ -59,6 +75,20 @@ mod tests {
         // SAFETY: the address of FDCAN1, whose clock the driver enabled.
         let regs = unsafe { Fdcan::from_ptr(embassy_stm32::pac::FDCAN1.as_ptr()) };
         checks::overwrite_and_late_acknowledge(&mut can, regs, ELEMENTS);
+    }
+
+    #[test]
+    fn overwrite_survives_a_pause(mut board: Board) {
+        let mut can = loopback(&mut board, checks::OVERWRITE);
+        // SAFETY: nothing else uses the SysTick timer, embassy-time runs on another one.
+        let mut timer = unsafe { cortex_m::Peripherals::steal() }.SYST;
+        timer.set_clock_source(SystClkSource::Core);
+        timer.enable_interrupt();
+        checks::overwrite_survives_a_pause(&mut can, ELEMENTS, |cycles| {
+            timer.set_reload(cycles);
+            timer.clear_current();
+            timer.enable_counter();
+        });
     }
 
     #[test]

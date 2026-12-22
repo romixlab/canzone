@@ -23,10 +23,28 @@
 //!
 //! 1. Skips the oldest frame when the FIFO is full: a full FIFO of `n` elements returns its newest `n - 1` frames.
 //! 2. Looks at the FIFO again after the copy, and reads a newer element if the controller may have reached this one.
+//! 3. Acknowledges the element in the same critical section as that last look.
 //!
-//! An interrupt or another task may pause a read, for less time than it takes to receive as many frames as the FIFO has
-//! elements. After that the indices may look as if nothing had happened. A pause of 3 frames or more may also drop
-//! frames that were still in the FIFO.
+//! An interrupt or another task may pause the copy, for less time than it takes to receive as many frames as the FIFO
+//! has elements. After that the indices may look as if nothing had happened, and the frame may be torn.
+//!
+//! ## Why a critical section
+//!
+//! An acknowledge sets the get index, whatever the controller did meanwhile. If 2 more frames arrive between the last
+//! look at a full FIFO and the acknowledge, the get index lands on the put index, which means empty: every frame in
+//! the FIFO is lost, and no flag tells (measured on the STM32G0B1).
+//!
+//! Those 2 frames arrive at least one frame apart, so the critical section must be shorter than the shortest frame.
+//! That is a classic frame without data: 44 bits and 3 bits of intermission. If all of them were sent at 8 Mbit/s,
+//! 47 bits would take 5.8 µs, 94 cycles of a CPU at 16 MHz. A real frame takes longer, because arbitration and the end
+//! of the frame use the nominal bit rate: at least 29 bits, 29 µs at 1 Mbit/s. The critical section holds two reads and
+//! a write of FDCAN registers and a few compares, not the copy.
+//!
+//! What a critical section doesn't mask, like a debugger that halts the core, can still pause it. The driver therefore
+//! compares the fill level after the acknowledge with the one it expects, and returns
+//! [Error::RxFifoOverwritten] if frames are missing. It notices this for fewer late frames than the FIFO has elements.
+//!
+//! ## Overwritten frames
 //!
 //! Don't rely on [rx_fifo_message_lost](crate::Interrupts::rx_fifo_message_lost) to notice overwritten frames: the
 //! manuals don't say whether an overwrite sets it, and on the STM32G0B1 it does not (measured; H7 and G4 are not
@@ -40,6 +58,7 @@ use crate::config::FdCanConfig;
 use crate::fdcan::{ConfigMode, Error, FdCan};
 use crate::message_ram_layout::RxFifo;
 use crate::pac::fdcan::Fdcan;
+use crate::pac::fdcan::regs::Rxfs;
 
 /// Reads of one frame before giving up. Each repeat needs another frame to arrive during the copy of one element.
 const READ_ATTEMPTS_MAX: u8 = 4;
@@ -168,7 +187,7 @@ fn mode_and_elements(can: Fdcan, fifo: RxFifo) -> (bool, u8) {
 ///
 /// In overwrite mode `read` runs again, with another index, when the controller may have written the element meanwhile.
 /// What the earlier call returned, an error included, is dropped then. An error of the last `read` is returned and
-/// leaves the frame in the FIFO.
+/// leaves the frame in the FIFO. See [the module](crate::rx_fifo_config) for the critical section.
 pub(crate) fn take_element<T>(
     can: Fdcan,
     fifo: RxFifo,
@@ -189,20 +208,50 @@ pub(crate) fn take_element<T>(
             _ => 0,
         };
         let element = read(index);
-        if overwrite {
+        if !overwrite {
+            let element = element?;
+            // Moves the get index behind `index` (RM0468 Rev 3 p. 2590, RXFnA).
+            can.rxfa(fifo.nr()).write(|w| w.set_fai(index));
+            return Ok(Some(element));
+        }
+        let intact = critical_section::with(|_| {
             // The controller writes only the oldest element, and only while the FIFO is full. The get index moves by
             // one with every overwrite, so `index` is behind the oldest element only as long as it has not moved.
             let after = status.read();
             if after.ff() && !(skip_oldest && after.fgi() == oldest) {
-                continue;
+                return Ok(false);
             }
+            if element.is_ok() {
+                acknowledge_overwritable(can, fifo, index, after)?;
+            }
+            Ok(true)
+        })?;
+        if intact {
+            return element.map(Some);
         }
-        let element = element?;
-        // Moves the get index behind `index` (RM0468 Rev 3 p. 2590, RXFnA).
-        can.rxfa(fifo.nr()).write(|w| w.set_fai(index));
-        return Ok(Some(element));
     }
     Err(Error::RxFifoOverwritten)
+}
+
+/// Overwrite mode: acknowledges `index`, the second-oldest element if the FIFO was full in `before`, else the oldest.
+///
+/// Call it right after reading `before`, in the same critical section. Fails if the FIFO holds fewer frames afterwards
+/// than it must: frames arrived in between, and the new get index dropped the FIFO's content.
+#[inline]
+fn acknowledge_overwritable(
+    can: Fdcan,
+    fifo: RxFifo,
+    index: u8,
+    before: Rxfs,
+) -> Result<(), Error> {
+    // Moves the get index behind `index` (RM0468 Rev 3 p. 2590, RXFnA).
+    can.rxfa(fifo.nr()).write(|w| w.set_fai(index));
+    let removed = if before.ff() { 2 } else { 1 };
+    // Frames that arrive after the acknowledge only add to the level.
+    if can.rxfs(fifo.nr()).read().ffl() < before.ffl().saturating_sub(removed) {
+        return Err(Error::RxFifoOverwritten);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -211,7 +260,6 @@ mod tests {
 
     use super::*;
     use crate::FdCanInstance;
-    use crate::pac::fdcan::regs::Rxfs;
     use std::vec::Vec;
 
     /// Byte offsets of RXFnS and RXFnA, FIFO 0 first.
@@ -411,6 +459,44 @@ mod tests {
         assert_eq!(reads, [1, 2, 0, 1]);
         assert_eq!(taken, Err(Error::RxFifoOverwritten));
         assert_eq!(acknowledged, UNTOUCHED);
+    }
+
+    /// Late frames between the last look at the FIFO and the acknowledge. The model puts the get index behind the
+    /// acknowledged element and takes get = put as empty, as measured on the STM32G0B1
+    /// (`overwrite_and_late_acknowledge` in `hil/rx_fifo`): 2 or more late frames may drop frames, which is an error.
+    /// Everything else is none.
+    #[test]
+    fn frames_dropped_by_a_late_acknowledge_are_an_error() {
+        let fifo = RxFifo::Fifo0;
+        for elements in 2..=8 {
+            for level in 1..=elements {
+                for late in 0..elements {
+                    let mut registers = Registers::new();
+                    let can = fifos(&mut registers, RxFifoMode::Overwrite);
+                    let mut before = Rxfs(0);
+                    before.set_ffl(level);
+                    before.set_ff(level == elements);
+                    // The frames are numbered from 0, which is in element 0.
+                    let index = u8::from(level == elements);
+                    let frames = level + late;
+                    let kept = (frames - 1 - index).min(elements);
+
+                    let left = (frames - 1 - index) % elements;
+                    let mut after = Rxfs(0);
+                    after.set_ffl(left);
+                    can.rxfs(fifo.nr()).write_value(after);
+                    let result = acknowledge_overwritable(can, fifo, index, before);
+                    let expected = if left < kept {
+                        assert!(late >= 2);
+                        Err(Error::RxFifoOverwritten)
+                    } else {
+                        Ok(())
+                    };
+                    assert_eq!(result, expected, "{level} of {elements}, {late} late");
+                    assert_eq!(acknowledged(can, fifo), u32::from(index));
+                }
+            }
+        }
     }
 
     /// A torn header may ask for a longer buffer: only the error of an intact element counts.

@@ -135,7 +135,8 @@ pub enum Error {
     RxFifoWatermarkOutOfRange,
     /// An RX FIFO in overwrite mode needs at least 2 elements, see [crate::rx_fifo_config].
     RxFifoTooShortToOverwrite,
-    /// Overwrite mode: frames arrived faster than one could be read. Nothing was taken out of the FIFO, read again.
+    /// Overwrite mode: frames arrived faster than one could be read, and none is returned. Read again. If the core was
+    /// halted during the read, the frames in the FIFO are lost too, see [crate::rx_fifo_config].
     RxFifoOverwritten,
     /// The message RAM layout has no dedicated RX buffer with this index.
     RxBufferIndexOutOfRange,

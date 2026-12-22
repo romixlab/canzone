@@ -19,14 +19,16 @@ All notable changes to this crate are recorded here, newest first. The format fo
 - `TxQueueTimes`: how long a marked frame waited in the TX queue, from its request to its start. (X6)
 - `stats` feature: `FdCan::count_events` counts frames, losses and bus errors per instance in `cnt` counters. (E6, Y6)
 - `count_events` no longer counts events from before the call whose flags were still set. (E6)
-- `stats` loses no counts on G0 when an interrupt handler counts too; it now needs a `critical-section` implementation. (E6)
+- `stats` loses no counts on G0 when an interrupt handler counts too; counts take a critical section there. (E6)
 - RX FIFO watermark on H7: `RxFifoConfig::watermark` sets the fill level of `Interrupts::rx_fifo_watermark`. (Y4)
 - RX FIFO overwrite mode with `set_rx_fifo_config`: a full FIFO drops its oldest frame, reads never return a torn one. (Y5)
+- Overwrite mode: a read paused before its acknowledge no longer empties the RX FIFO without an error. (Y5)
 - Dedicated RX buffers on H7: `set_rx_buffer_filter` stores an ID in a buffer, `receive_buffer` takes the frame. (Y2)
 - Async receive: `RxFifoReceiver` and, on H7, `RxBufferReceiver` wait for frames while the `FdCan` sends. (Y3)
 
 ### Changed
 
+- **Breaking:** the firmware must provide a `critical-section` implementation, `cortex-m` has one. (Y5)
 - **Breaking:** on H7, sending a frame with a `marker` fails with `NoTxEventFifo` when the layout has no TX event FIFO. (X5)
 - **Breaking:** `transmit`, `write_tx_buffer_pend` and `tx_buffer_pend` return a `TxRequest`, which `abort_blocking` takes and answers with a `TxOutcome`. (X4)
 - **Breaking:** a dedicated TX buffer with a pending frame is refused with `Error::TxBufferPending`, not overwritten. (X1)

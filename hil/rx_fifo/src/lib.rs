@@ -8,6 +8,7 @@ use canzone::{
     FdCan, Id, InternalLoopbackMode, Interrupts, RxFifo, RxFifoConfig, RxFifoMode, StandardId,
     TxFrameHeader,
 };
+use core::sync::atomic::{AtomicBool, Ordering};
 use embassy_time::{Duration, Instant, block_for};
 
 type Can = FdCan<InternalLoopbackMode>;
@@ -129,10 +130,9 @@ pub fn overwrite_keeps_the_newest(can: &mut Can, elements: u8) -> bool {
 /// Overwrite mode: what a late acknowledge does to a full FIFO of `elements`, `regs` are the registers of `can`.
 ///
 /// Repeats by hand what the driver does when a read is paused right before its acknowledge: it looks at a full FIFO and
-/// picks the second-oldest element, then 0 to 3 frames overwrite, then it acknowledges that element. After 2 of them
-/// the new get index equals the put index, which stands for a full FIFO or for an empty one: the reference manuals
-/// don't say which. The log tells, for every number of frames. Asserted is only what the manuals promise, and that the
-/// FIFO still receives afterwards.
+/// picks the second-oldest element, then 0 to 3 frames overwrite, then it acknowledges that element. The get index
+/// moves behind that element in any case. After 2 frames it equals the put index, and the FIFO is empty: all its frames
+/// are lost. The reference manuals don't say so, it was measured on the STM32G0B1 of B129A on 2026-12-22.
 pub fn overwrite_and_late_acknowledge(can: &mut Can, regs: Fdcan, elements: u8) {
     let status = regs.rxfs(FIFO_NR);
     for late in 0..=3 {
@@ -152,7 +152,8 @@ pub fn overwrite_and_late_acknowledge(can: &mut Can, regs: Fdcan, elements: u8) 
         defmt::assert_eq!(overwritten.fpi(), overwritten.fgi());
 
         regs.rxfa(FIFO_NR).write(|w| w.set_fai(index));
-        // The new indices take some clock cycles.
+        // The driver looks at the level right after its acknowledge.
+        let at_once = status.read();
         block_for(FRAME_TIME);
         let after = status.read();
         defmt::info!(
@@ -169,21 +170,85 @@ pub fn overwrite_and_late_acknowledge(can: &mut Can, regs: Fdcan, elements: u8) 
         // "sets the get index to the acknowledge index plus one" (RM0444 Rev 6, FIFO acknowledge handling)
         defmt::assert_eq!(after.fgi(), (index + 1) % elements);
         defmt::assert_eq!(after.fpi(), overwritten.fpi());
-        if late == 0 {
-            defmt::assert_eq!(after.ffl(), elements - 2);
-        }
+        // equal indices mean empty
+        let left = (after.fpi() + elements - after.fgi()) % elements;
+        defmt::assert_eq!(after.ffl(), left);
+        defmt::assert!(!after.ff());
+        defmt::assert_eq!(
+            (at_once.ffl(), at_once.fgi()),
+            (after.ffl(), after.fgi()),
+            "the acknowledge takes effect late"
+        );
 
-        let mut left = 0;
-        while let Some(number) = take(can) {
-            defmt::info!("  frame {} of 0 to {}", number, elements + late - 1);
-            left += 1;
-            defmt::assert!(left <= elements, "the FIFO does not run empty");
-        }
-        defmt::info!("  {} frames left", left);
+        let sent = elements + late;
+        take_all(can, sent - left..sent);
         send(can, 200);
         take_all(can, 200..201);
         _ = can.take_interrupt_flags(Interrupts::ALL);
     }
+}
+
+/// Whether [pause] ran.
+static PAUSED: AtomicBool = AtomicBool::new(false);
+
+/// Blocks for longer than 2 short frames take. The board calls it from the interrupt that
+/// [overwrite_survives_a_pause] starts.
+pub fn pause() {
+    block_for(FRAME_TIME);
+    PAUSED.store(true, Ordering::Relaxed);
+}
+
+/// Overwrite mode: 2 frames that arrive while an interrupt pauses the read of a full FIFO of `elements` cost no frame
+/// but the ones they overwrite. The interrupt comes some cycles later each round until it comes after the read, so it
+/// meets every step of it, the acknowledge included.
+///
+/// `start_interrupt` makes [pause] run once in an interrupt handler, after the number of CPU cycles it is given.
+pub fn overwrite_survives_a_pause(
+    can: &mut Can,
+    elements: u8,
+    mut start_interrupt: impl FnMut(u32),
+) {
+    const CYCLES_MAX: u32 = 20_000;
+    /// Fewer than the driver needs from its last look at the FIFO to the acknowledge.
+    const STEP: usize = 4;
+    let sent = elements + 2;
+    for cycles in (1..CYCLES_MAX).step_by(STEP) {
+        for number in 0..elements {
+            send(can, number);
+        }
+        for number in elements..sent {
+            defmt::unwrap!(can.transmit(TxFrameHeader::classic(id()), &[number]));
+        }
+        PAUSED.store(false, Ordering::Relaxed);
+        start_interrupt(cycles);
+        let first = take(can);
+        let paused = PAUSED.load(Ordering::Relaxed);
+        let deadline = Instant::now() + FILL_TIMEOUT;
+        while !(PAUSED.load(Ordering::Relaxed) && can.is_idle()) {
+            defmt::assert!(Instant::now() < deadline, "no interrupt, or frames not sent");
+        }
+        block_for(FRAME_TIME);
+
+        // The 2 late frames overwrite 0 and 1, and a full FIFO skips its oldest one, 2. All others must come out.
+        let mut next = 3;
+        let mut check = |number: u8| {
+            if number >= 3 {
+                defmt::assert_eq!(number, next, "interrupt after {} cycles", cycles);
+                next += 1;
+            }
+        };
+        defmt::assert!(first.is_some());
+        first.into_iter().for_each(&mut check);
+        while let Some(number) = take(can) {
+            check(number);
+        }
+        defmt::assert_eq!(next, sent, "frames lost, interrupt after {} cycles", cycles);
+        if !paused {
+            defmt::info!("the read takes less than {} cycles", cycles);
+            return;
+        }
+    }
+    defmt::panic!("the interrupt never came after the read");
 }
 
 /// Frames in [overwrite_never_returns_a_torn_frame].
