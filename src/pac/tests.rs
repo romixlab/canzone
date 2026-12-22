@@ -201,6 +201,13 @@ mod rcc_h7 {
     #[test]
     fn fdcan_clock() {
         expect(0x00, 1 << 16, |p| rcc(p).cr().write(|w| w.set_hseon(true)));
+        expect(0x00, 1 << 17, |p| rcc(p).cr().write(|w| w.set_hserdy(true)));
+        expect(0x00, 1 << 25, |p| {
+            rcc(p).cr().write(|w| w.set_pllrdy(0, true))
+        });
+        expect(0x00, 1 << 27, |p| {
+            rcc(p).cr().write(|w| w.set_pllrdy(1, true))
+        });
         expect(0x2C, 1 << 17, |p| {
             rcc(p).pllcfgr().write(|w| w.set_divqen(0, true))
         });
@@ -234,6 +241,8 @@ mod rcc_g0 {
     #[test]
     fn fdcan_clock() {
         expect(0x00, 1 << 16, |p| rcc(p).cr().write(|w| w.set_hseon(true)));
+        expect(0x00, 1 << 17, |p| rcc(p).cr().write(|w| w.set_hserdy(true)));
+        expect(0x00, 1 << 25, |p| rcc(p).cr().write(|w| w.set_pllrdy(true)));
         expect(0x0C, 1 << 24, |p| {
             rcc(p).pllcfgr().write(|w| w.set_pllqen(true))
         });
@@ -262,6 +271,8 @@ mod rcc_g4 {
     #[test]
     fn fdcan_clock() {
         expect(0x00, 1 << 16, |p| rcc(p).cr().write(|w| w.set_hseon(true)));
+        expect(0x00, 1 << 17, |p| rcc(p).cr().write(|w| w.set_hserdy(true)));
+        expect(0x00, 1 << 25, |p| rcc(p).cr().write(|w| w.set_pllrdy(true)));
         expect(0x0C, 1 << 20, |p| {
             rcc(p).pllcfgr().write(|w| w.set_pllqen(true))
         });

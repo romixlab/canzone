@@ -35,6 +35,7 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 ### Fixed
 
+- `take_enabled` fails with `ClockSourceIsDisabled` when the selected HSE or PLL is enabled but not ready. (M2)
 - Automatic bus-off recovery also starts when `take_interrupt_flags` takes Bus_Off before the interrupt handler. (E3)
 - The interrupt handler no longer clears INIT in Config mode, which lost the settings written after it. (E3)
 - `abort_blocking` waits until the cancellation has finished; it returned before. (X3)

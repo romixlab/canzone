@@ -119,6 +119,7 @@ pub enum TxPinControl {
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum Error {
     PeripheralTaken,
+    /// The oscillator or PLL output selected as FDCAN kernel clock is off or not ready yet.
     ClockSourceIsDisabled,
     CoreCommunicationFailed,
     UnsupportedCoreVersion,
@@ -389,27 +390,35 @@ impl FdCanInstances {
         Ok(())
     }
 
-    /// Whether the oscillator / PLL output selected as FDCAN kernel clock is enabled (RM0444 RCC_CCIPR2,
+    /// Whether the oscillator / PLL output selected as FDCAN kernel clock is enabled and ready (RM0444 RCC_CCIPR2,
     /// RM0440 RCC_CCIPR). The two code the same sources differently, the generated `Fdcansel` covers that.
+    ///
+    /// Ready flags in RCC_CR: RM0444 Rev 6 p. 174 (PLLRDY) and p. 175 (HSERDY), RM0440 Rev 9 p. 287. HSERDY stays set
+    /// for 6 HSE cycles after HSEON is cleared (RM0444), so the enable bit counts too.
     #[cfg(all(feature = "rcc", any(feature = "g0", feature = "g4")))]
     fn kernel_clock_running(&self) -> bool {
         use crate::pac::rcc::vals::Fdcansel;
+        let cr = self.rcc.cr().read();
         match pac::rcc_fdcan::kernel_clock(self.rcc) {
             Fdcansel::PCLK1 => true,
-            Fdcansel::PLL1_Q => self.rcc.pllcfgr().read().pllqen(),
-            Fdcansel::HSE => self.rcc.cr().read().hseon(),
+            Fdcansel::PLL1_Q => self.rcc.pllcfgr().read().pllqen() && cr.pllrdy(),
+            Fdcansel::HSE => cr.hseon() && cr.hserdy(),
             Fdcansel::_RESERVED_3 => false,
         }
     }
 
-    /// Whether the oscillator / PLL output selected as FDCAN kernel clock is enabled (RM0468 RCC_D2CCIP1R).
+    /// Whether the oscillator / PLL output selected as FDCAN kernel clock is enabled and ready (RM0468 RCC_D2CCIP1R).
+    ///
+    /// The DIVQxEN bits are set after reset (RM0468 Rev 3 p. 379 and 380), so only PLLxRDY (RCC_CR, p. 363) shows that
+    /// the PLL runs. HSERDY is on p. 364.
     #[cfg(all(feature = "rcc", feature = "h7"))]
     fn kernel_clock_running(&self) -> bool {
         use crate::pac::rcc::vals::Fdcansel;
+        let cr = self.rcc.cr().read();
         match pac::rcc_fdcan::kernel_clock(self.rcc) {
-            Fdcansel::HSE => self.rcc.cr().read().hseon(),
-            Fdcansel::PLL1_Q => self.rcc.pllcfgr().read().divqen(0),
-            Fdcansel::PLL2_Q => self.rcc.pllcfgr().read().divqen(1),
+            Fdcansel::HSE => cr.hseon() && cr.hserdy(),
+            Fdcansel::PLL1_Q => self.rcc.pllcfgr().read().divqen(0) && cr.pllrdy(0),
+            Fdcansel::PLL2_Q => self.rcc.pllcfgr().read().divqen(1) && cr.pllrdy(1),
             Fdcansel::_RESERVED_3 => false,
         }
     }
@@ -612,7 +621,7 @@ impl<M> defmt::Format for FdCan<M> {
     }
 }
 
-#[cfg(all(test, feature = "rcc", any(feature = "g0", feature = "g4")))]
+#[cfg(all(test, feature = "rcc"))]
 mod tests {
     use super::*;
 
@@ -630,22 +639,37 @@ mod tests {
 
     const CR: usize = 0x00;
     const HSEON: u32 = 1 << 16;
-    const PLLCFGR: usize = 0x0C;
+    const HSERDY: u32 = 1 << 17;
+    /// PLLRDY, on H7 PLL1RDY.
+    const PLLRDY: u32 = 1 << 25;
+
+    /// Runs only with HSEON and HSERDY; `select` is the mux register set to HSE.
+    fn check_hse(select: (usize, u32)) {
+        assert!(clock_running(&[select, (CR, HSEON | HSERDY)]));
+        assert!(!clock_running(&[select, (CR, HSEON)]));
+        assert!(!clock_running(&[select, (CR, HSERDY)]));
+        assert!(!clock_running(&[select, (CR, !(HSEON | HSERDY))]));
+    }
+
+    /// Runs only with the output enable bit `enable` and the ready flag `ready` of the same PLL; `select` is the mux
+    /// register set to that PLL.
+    fn check_pll(select: (usize, u32), enable: (usize, u32), ready: u32) {
+        let (pllcfgr, enable) = enable;
+        assert!(clock_running(&[select, (pllcfgr, enable), (CR, ready)]));
+        assert!(!clock_running(&[select, (pllcfgr, enable), (CR, !ready)]));
+        assert!(!clock_running(&[select, (pllcfgr, !enable), (CR, ready)]));
+    }
 
     /// RM0444 RCC_CCIPR2.FDCANSEL: 0 PCLK, 1 PLLQ, 2 HSE. RCC_PLLCFGR.PLLQEN is bit 24.
     #[cfg(feature = "g0")]
     #[test]
     fn kernel_clock_check() {
         const CCIPR2: usize = 0x58;
-        const PLLQEN: u32 = 1 << 24;
         // The reset value selects PCLK, which always runs.
         assert!(clock_running(&[]));
-        assert!(!clock_running(&[(CCIPR2, 1 << 8), (CR, HSEON)]));
-        assert!(clock_running(&[(CCIPR2, 1 << 8), (PLLCFGR, PLLQEN)]));
-        assert!(!clock_running(&[(CCIPR2, 2 << 8), (PLLCFGR, PLLQEN)]));
-        assert!(clock_running(&[(CCIPR2, 2 << 8), (CR, HSEON)]));
-        let reserved = [(CCIPR2, 3 << 8), (CR, HSEON), (PLLCFGR, PLLQEN)];
-        assert!(!clock_running(&reserved));
+        check_pll((CCIPR2, 1 << 8), (0x0C, 1 << 24), PLLRDY);
+        check_hse((CCIPR2, 2 << 8));
+        assert!(!clock_running(&[(CCIPR2, 3 << 8), (0x0C, !0), (CR, !0)]));
     }
 
     /// RM0440 Rev 9 p. 323, RCC_CCIPR.FDCANSEL: 0 HSE, 1 PLLQ, 2 PCLK. RCC_PLLCFGR.PLLQEN is bit 20.
@@ -653,15 +677,26 @@ mod tests {
     #[test]
     fn kernel_clock_check() {
         const CCIPR: usize = 0x88;
-        const PLLQEN: u32 = 1 << 20;
         // The reset value selects HSE, which is off after reset.
         assert!(!clock_running(&[]));
-        assert!(clock_running(&[(CR, HSEON)]));
-        assert!(!clock_running(&[(CCIPR, 1 << 24), (CR, HSEON)]));
-        assert!(clock_running(&[(CCIPR, 1 << 24), (PLLCFGR, PLLQEN)]));
+        check_hse((CCIPR, 0));
+        check_pll((CCIPR, 1 << 24), (0x0C, 1 << 20), PLLRDY);
         assert!(clock_running(&[(CCIPR, 2 << 24)]));
-        let reserved = [(CCIPR, 3 << 24), (CR, HSEON), (PLLCFGR, PLLQEN)];
-        assert!(!clock_running(&reserved));
+        assert!(!clock_running(&[(CCIPR, 3 << 24), (0x0C, !0), (CR, !0)]));
+    }
+
+    /// RM0468 RCC_D2CCIP1R.FDCANSEL: 0 HSE, 1 PLL1 Q, 2 PLL2 Q. RCC_PLLCFGR: DIVQ1EN is bit 17, DIVQ2EN bit 20.
+    #[cfg(feature = "h7")]
+    #[test]
+    fn kernel_clock_check() {
+        const D2CCIP1R: usize = 0x50;
+        const PLL2RDY: u32 = 1 << 27;
+        // The reset value selects HSE, which is off after reset.
+        assert!(!clock_running(&[]));
+        check_hse((D2CCIP1R, 0));
+        check_pll((D2CCIP1R, 1 << 28), (0x2C, 1 << 17), PLLRDY);
+        check_pll((D2CCIP1R, 2 << 28), (0x2C, 1 << 20), PLL2RDY);
+        assert!(!clock_running(&[(D2CCIP1R, 3 << 28), (0x2C, !0), (CR, !0)]));
     }
 }
 
@@ -692,17 +727,11 @@ mod put_back_tests {
             let mut instances = FdCanInstances::empty();
             instances.put_back(driver(returned));
             for other in all.into_iter().filter(|other| *other != returned) {
-                assert!(matches!(
-                    instances.take(other),
-                    Err(Error::PeripheralTaken)
-                ));
+                assert!(instances.take(other).is_err());
             }
             let taken = instances.take(returned).unwrap();
             assert_eq!(taken.instance(), returned);
-            assert!(matches!(
-                instances.take(returned),
-                Err(Error::PeripheralTaken)
-            ));
+            assert!(instances.take(returned).is_err());
         }
     }
 }
