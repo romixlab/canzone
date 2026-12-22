@@ -13,6 +13,7 @@ All notable changes to this crate are recorded here, newest first. The format fo
 - `FdCan::tx_event_capacity`: how many TX events the controller holds, 0 on H7 without an event FIFO. (X5)
 - `TxRequest::outcome` and `finished().await` tell how a transmit request ended, also after its buffer was used again. (X4)
 - `transmit_async` and `write_tx_buffer_async` wait for a free place; `cancel` and async `abort` cancel one frame. (X4, X3)
+- `TxQueueTimes`: how long a marked frame waited in the TX queue, from its request to its start. (X6)
 
 ### Changed
 

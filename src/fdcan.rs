@@ -144,6 +144,10 @@ pub enum Error {
     NoTxFifo,
     /// A frame has a marker, but the message RAM layout has no TX event FIFO (H7: `allocate_tx_event_fifo_buffers(0)`).
     NoTxEventFifo,
+    /// A frame with this marker is still in the [TxQueueTimes](crate::TxQueueTimes).
+    TxMarkerInUse,
+    /// The [TxQueueTimes](crate::TxQueueTimes) holds as many frames as it can.
+    TxQueueTimesFull,
     /// The TX event FIFO get index points outside the FIFO.
     TxEventIndexOutOfRange,
     /// The filter index lies outside the filter list of the layout.
