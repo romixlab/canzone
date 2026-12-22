@@ -537,8 +537,8 @@ mod tests {
     use core::cell::Cell;
 
     const INSTANCE: FdCanInstance = FdCanInstance::FdCan1;
-    const CREL: usize = 0x00 / 4;
-    const ENDN: usize = 0x04 / 4;
+    const CREL: usize = 0;
+    const ENDN: usize = 1;
     const CCCR: usize = 0x18 / 4;
     const PSR: usize = 0x44 / 4;
     const INIT: u32 = 1;
