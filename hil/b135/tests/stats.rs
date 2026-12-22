@@ -25,13 +25,8 @@ mod tests {
     use canzone::config::FrameTransmissionConfig;
     use canzone::{
         CanEvent, DataBitTiming, DataFieldSize, FdCan, InternalLoopbackMode, Interrupts,
-<<<<<<< HEAD
-        MessageRamLayout, RxFifo, TransceiverDelayCompensation, TxBufferIdx, TxFrameHeader,
-        TxOutcome, TxRequest,
-=======
         MessageRamLayout, RxFifo, RxFifoConfig, RxFifoMode, TransceiverDelayCompensation,
-        TxBufferIdx, TxFrameHeader,
->>>>>>> origin/s/22dec2026-cz-stats
+        TxBufferIdx, TxFrameHeader, TxOutcome, TxRequest,
     };
     use cortex_m::peripheral::NVIC;
     use embassy_stm32::pac::Interrupt;
