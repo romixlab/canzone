@@ -239,6 +239,18 @@ mod tests {
             defmt::assert_eq!((buffer, header.id), (BUFFER_OF_ID[2], IDS[2]));
             block_for(Duration::from_micros(50));
         }
+        // A buffer too short for the frame: the error names the RX buffer, which keeps the frame.
+        request(&mut can, tx, IDS[2], 40);
+        let short = block_on_woken(FRAME_TIMEOUT, buffers.receive_any(&mut buf[..4]));
+        defmt::assert_eq!(
+            defmt::unwrap!(short).err(),
+            Some((Error::BufferTooSmall, BUFFER_OF_ID[2]))
+        );
+        let frame = block_on_woken(FRAME_TIMEOUT, buffers.receive_any(&mut buf));
+        let (buffer, _, _) = defmt::unwrap!(defmt::unwrap!(frame));
+        defmt::assert_eq!(buffer, BUFFER_OF_ID[2]);
+        defmt::assert_eq!(buf[..], pattern(40, 8)[..8]);
+
         let missing = block_on_woken(FRAME_TIMEOUT, buffers.receive(BUFFERS, &mut buf));
         let Some(Err(error)) = missing else {
             defmt::panic!("buffer {} does not exist", BUFFERS);

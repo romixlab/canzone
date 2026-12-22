@@ -83,16 +83,34 @@ pub(crate) fn on_flags(instance: FdCanInstance, flags: Interrupts) {
 }
 
 /// Waits until `take` returns a frame or an error, trying again each time `waker` is woken.
-async fn receive_with<T>(
+async fn receive_with<T, E>(
     waker: &AtomicWaker,
-    mut take: impl FnMut() -> Result<Option<T>, Error>,
-) -> Result<T, Error> {
+    mut take: impl FnMut() -> Result<Option<T>, E>,
+) -> Result<T, E> {
     poll_fn(|cx| {
         // Before the check: a frame that arrives after it finds the waker.
         waker.register(cx.waker());
         take().transpose().map_or(Poll::Pending, Poll::Ready)
     })
     .await
+}
+
+/// Runs `take` for the lowest buffer in `pending`, bit n for buffer n. `None` if it is 0. The number of the buffer comes
+/// with the frame and with an error.
+#[cfg(feature = "h7")]
+fn take_lowest<T>(
+    pending: u64,
+    take: impl FnOnce(u8) -> Result<Option<T>, Error>,
+) -> Result<Option<(u8, T)>, (Error, u8)> {
+    if pending == 0 {
+        return Ok(None);
+    }
+    // At most 63.
+    let buffer = pending.trailing_zeros() as u8;
+    match take(buffer) {
+        Ok(frame) => Ok(frame.map(|frame| (buffer, frame))),
+        Err(e) => Err((e, buffer)),
+    }
 }
 
 /// Receives the frames of one RX FIFO, independently of the [FdCan] that sends.
@@ -161,10 +179,13 @@ impl RxBufferReceiver {
     ///
     /// If several hold one, the lowest number goes first. The core keeps no order between buffers; the timestamps in
     /// the headers do.
+    ///
+    /// An error comes with the number of the buffer it is about. After [Error::BufferTooSmall] the frame is still
+    /// there: take it with a longer `buf`, or drop it with [FdCan::discard_buffer], or the next call fails too.
     pub async fn receive_any(
         &mut self,
         buf: &mut [u8],
-    ) -> Result<(u8, RxFrameHeader, usize), Error> {
+    ) -> Result<(u8, RxFrameHeader, usize), (Error, u8)> {
         let waker = &rx_wakers(self.instance).buffers;
         receive_with(waker, || self.try_receive_any(buf)).await
     }
@@ -181,19 +202,15 @@ impl RxBufferReceiver {
         })
     }
 
-    /// Takes the frame in the lowest-numbered buffer that holds one, `None` if all are empty.
+    /// Takes the frame in the lowest-numbered buffer that holds one, `None` if all are empty. Errors as for
+    /// [Self::receive_any].
     pub fn try_receive_any(
         &mut self,
         buf: &mut [u8],
-    ) -> Result<Option<(u8, RxFrameHeader, usize)>, Error> {
+    ) -> Result<Option<(u8, RxFrameHeader, usize)>, (Error, u8)> {
         let pending = crate::rx_buffer::new_data(self.instance.regs());
-        if pending == 0 {
-            return Ok(None);
-        }
-        // At most 63.
-        let buffer = pending.trailing_zeros() as u8;
-        let frame = self.try_receive(buffer, buf)?;
-        Ok(frame.map(|(header, copied)| (buffer, header, copied)))
+        let frame = take_lowest(pending, |buffer| self.try_receive(buffer, buf))?;
+        Ok(frame.map(|(buffer, (header, copied))| (buffer, header, copied)))
     }
 }
 
@@ -336,6 +353,19 @@ mod tests {
         assert_eq!((fifo.woken(), buffers.woken()), (1, 1));
     }
 
+    #[cfg(feature = "h7")]
+    #[test]
+    fn errors_name_their_buffer() {
+        let none = take_lowest(0, |_| Err::<Option<u8>, _>(Error::Timeout));
+        assert_eq!(none, Ok(None));
+        for (pending, lowest) in [(1, 0), (1 << 63 | 1 << 33, 33), (1 << 63, 63)] {
+            let frame = take_lowest(pending, |buffer| Ok(Some(buffer)));
+            assert_eq!(frame, Ok(Some((lowest, lowest))));
+            let error = take_lowest(pending, |_| Err::<Option<u8>, _>(Error::BufferTooSmall));
+            assert_eq!(error, Err((Error::BufferTooSmall, lowest)));
+        }
+    }
+
     /// `on_flags` reaches the wakers of the instance it is called for, and no other's.
     #[test]
     fn flags_reach_only_their_instance() {
@@ -369,7 +399,7 @@ mod tests {
     fn a_waiting_frame_is_returned_at_once() {
         let wakers = RxWakers::new();
         let (_, waker) = Task::new();
-        let future = pin!(receive_with(&wakers.fifos[0], || Ok(Some(7))));
+        let future = pin!(receive_with(&wakers.fifos[0], || Ok::<_, Error>(Some(7))));
         assert_eq!(poll(future, &waker), Poll::Ready(Ok(7)));
     }
 
@@ -397,7 +427,7 @@ mod tests {
                 frame.set(Some(7));
                 wakers.wake(FIFO0);
             }
-            Ok(seen)
+            Ok::<_, Error>(seen)
         }));
         assert_eq!(poll(future.as_mut(), &waker), Poll::Pending);
         assert_eq!(task.woken(), 1);
@@ -409,13 +439,14 @@ mod tests {
         let wakers = RxWakers::new();
         let (_, waker) = Task::new();
         let frame = Cell::new(None);
+        let take = || Ok::<_, Error>(frame.take());
         {
-            let future = pin!(receive_with(&wakers.fifos[0], || Ok(frame.take())));
+            let future = pin!(receive_with(&wakers.fifos[0], take));
             assert_eq!(poll(future, &waker), Poll::Pending);
             frame.set(Some(7));
             wakers.wake(FIFO0);
         }
-        let future = pin!(receive_with(&wakers.fifos[0], || Ok(frame.take())));
+        let future = pin!(receive_with(&wakers.fifos[0], take));
         assert_eq!(poll(future, &waker), Poll::Ready(Ok(7)));
     }
 
@@ -425,7 +456,7 @@ mod tests {
         let wakers = RxWakers::new();
         let (first, first_waker) = Task::new();
         let (second, second_waker) = Task::new();
-        let empty = || Ok(None::<u8>);
+        let empty = || Ok::<_, Error>(None::<u8>);
         let future = pin!(receive_with(&wakers.fifos[0], empty));
         assert_eq!(poll(future, &first_waker), Poll::Pending);
         let future = pin!(receive_with(&wakers.fifos[0], empty));
