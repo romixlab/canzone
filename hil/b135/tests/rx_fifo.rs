@@ -47,7 +47,9 @@ mod tests {
     #[test]
     fn overwrite_keeps_the_newest(mut board: Board) {
         let mut can = loopback(&mut board, checks::OVERWRITE);
-        checks::overwrite_keeps_the_newest(&mut can, ELEMENTS);
+        let lost_flag = checks::overwrite_keeps_the_newest(&mut can, ELEMENTS);
+        // Not measured on the H7 yet (FEATURES.md Y5), so no assert.
+        defmt::info!("an overwrite sets the message lost flag: {}", lost_flag);
     }
 
     #[test]

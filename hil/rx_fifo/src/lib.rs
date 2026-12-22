@@ -92,7 +92,11 @@ pub fn overwrite_returns_every_frame_until_full(can: &mut Can, elements: u8) {
 
 /// Overwrite mode: a full FIFO of `elements` holds the newest frames. The oldest of them is skipped, because the
 /// controller may be writing it.
-pub fn overwrite_keeps_the_newest(can: &mut Can, elements: u8) {
+///
+/// Returns whether an overwrite set the message lost flag. The reference manuals don't say, so each board asserts what
+/// was measured on its chip.
+pub fn overwrite_keeps_the_newest(can: &mut Can, elements: u8) -> bool {
+    let mut any_lost = false;
     // exactly full, then 1 and more frames too many, and more than a whole round of the indices
     for sent in [
         elements,
@@ -106,15 +110,17 @@ pub fn overwrite_keeps_the_newest(can: &mut Can, elements: u8) {
         }
         defmt::assert_eq!(can.rx_fifo_fill_level(FIFO), elements);
         defmt::assert!(take_full_flag(can));
-        // The reference manuals don't say whether an overwrite sets RF0L: the log tells.
+        let lost = can.take_rx_fifo_message_lost(FIFO);
+        any_lost |= lost;
         defmt::info!(
             "{} frames into {} elements, message lost flag: {}",
             sent,
             elements,
-            can.take_rx_fifo_message_lost(FIFO)
+            lost
         );
         take_all(can, sent - elements + 1..sent);
     }
+    any_lost
 }
 
 /// Frames in [overwrite_never_returns_a_torn_frame].

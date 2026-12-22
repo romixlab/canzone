@@ -27,6 +27,11 @@
 //! An interrupt or another task may pause a read, for less time than it takes to receive as many frames as the FIFO has
 //! elements. After that the indices may look as if nothing had happened. A pause of 3 frames or more may also drop
 //! frames that were still in the FIFO.
+//!
+//! Don't rely on [rx_fifo_message_lost](crate::Interrupts::rx_fifo_message_lost) to notice overwritten frames: the
+//! manuals don't say whether an overwrite sets it, and on the STM32G0B1 it does not (measured; H7 and G4 are not
+//! measured yet). A FIFO fills up before it overwrites, which sets [rx_fifo_full](crate::Interrupts::rx_fifo_full):
+//! after that, frames may be missing. To know which, number them in their data.
 
 #[cfg(feature = "h7")]
 use core::num::NonZeroU8;
@@ -47,7 +52,8 @@ pub enum RxFifoMode {
     /// [rx_fifo_message_lost](crate::Interrupts::rx_fifo_message_lost). The default.
     #[default]
     Blocking,
-    /// Gives up its oldest frame for the next one. See [the module](crate::rx_fifo_config) for what a read returns.
+    /// Gives up its oldest frame for the next one, which may set no flag. See [the module](crate::rx_fifo_config) for
+    /// that and for what a read returns.
     Overwrite,
 }
 

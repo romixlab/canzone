@@ -42,7 +42,9 @@ mod tests {
     #[test]
     fn overwrite_keeps_the_newest(mut board: Board) {
         let mut can = loopback(&mut board, checks::OVERWRITE);
-        checks::overwrite_keeps_the_newest(&mut can, ELEMENTS);
+        let lost_flag = checks::overwrite_keeps_the_newest(&mut can, ELEMENTS);
+        // measured on the STM32G0B1 of B129A on 2026-12-22
+        defmt::assert!(!lost_flag);
     }
 
     #[test]
