@@ -10,16 +10,17 @@ use defmt_rtt as _;
 // Cargo unifies features, so `cnt/disabled` enabled by any crate in the build compiles out the driver's counters
 // too. `Counters::get` then returns 0 and "no errors" asserts would pass without checking anything
 // (FEATURES.md Q9).
-const _: () = assert!(!cnt::DISABLED, "HIL tests need cnt counters, don't enable cnt's `disabled` feature");
+const _: () = assert!(
+    !cnt::DISABLED,
+    "HIL tests need cnt counters, don't enable cnt's `disabled` feature"
+);
 
+use canzone::{ConfigMode, DataBitTiming, FdCan, FdCanInstance, FdCanInstances, NominalBitTiming};
 use embassy_stm32::gpio::{Level, Output, Speed};
 use embassy_stm32::rcc::mux::Fdcansel;
 use embassy_stm32::rcc::{Hse, HseMode, Pll, PllMul, PllPreDiv, PllRDiv, PllSource, Sysclk};
 use embassy_stm32::time::Hertz;
 use embassy_stm32::{Config, Peripherals};
-use mcan::{
-    ConfigMode, DataBitTiming, FdCan, FdCanInstance, FdCanInstances, NominalBitTiming,
-};
 
 /// FDCAN kernel clock: the 12 MHz crystal (Y2) directly, so the tests don't depend on the PLL.
 pub const FDCAN_KERNEL_CLOCK_HZ: u32 = 12_000_000;
@@ -84,7 +85,7 @@ impl Board {
     /// Connects FDCAN1 to its pins (TX PD1, RX PB8, boards/b129.md). Only needed when the core uses the pins,
     /// not in internal loopback. TX is recessive while the instance is in Config mode.
     pub fn connect_fdcan1_pins(&mut self) {
-        mcan::embassy::configure_pins!(
+        canzone::embassy::configure_pins!(
             tx: self.peripherals.PD1.reborrow(),
             rx: self.peripherals.PB8.reborrow()
         );
@@ -101,9 +102,9 @@ impl Board {
 }
 
 /// Classic CAN data frame header.
-pub fn classic(id: mcan::Id) -> mcan::TxFrameHeader {
-    use mcan::pac::message_ram::{Esi, FrameFormat};
-    mcan::TxFrameHeader {
+pub fn classic(id: canzone::Id) -> canzone::TxFrameHeader {
+    use canzone::pac::message_ram::{Esi, FrameFormat};
+    canzone::TxFrameHeader {
         frame_format: FrameFormat::Classic,
         id,
         bit_rate_switching: false,

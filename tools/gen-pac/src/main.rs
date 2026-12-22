@@ -1,4 +1,4 @@
-//! Generates mcan's register access layer (`src/pac`) from a pinned `stm32-metapac` (FEATURES.md P7a).
+//! Generates canzone's register access layer (`src/pac`) from a pinned `stm32-metapac` (FEATURES.md P7a).
 //!
 //! ```sh
 //! cargo run --manifest-path tools/gen-pac/Cargo.toml            # (re)generate src/pac

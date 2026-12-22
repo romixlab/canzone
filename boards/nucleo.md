@@ -70,5 +70,5 @@ Several FDCAN controllers can share one wire without transceivers, as a wired-AN
   hardware) and between boards (e.g. Nucleo ↔ B129 FDCAN2 header pins).
 - Not a substitute for transceiver tests: no differential signalling, and no bus-off from shorted CAN_H/CAN_L.
   Bus errors can still be injected by holding the wire low or by mismatched bit rates.
-- The driver's pin setup must allow open-drain TX. `mcan::embassy::configure_pins!` currently hard-codes
+- The driver's pin setup must allow open-drain TX. `canzone::embassy::configure_pins!` currently hard-codes
   push-pull (FEATURES.md I4).

@@ -95,6 +95,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1fd0f2584146f6f2ef48085050886acf353beff7305ebd1ae69500e27c67f64b"
 
 [[package]]
+name = "canzone"
+version = "0.2.2"
+dependencies = [
+ "bitfield-struct",
+ "cortex-m",
+ "defmt 1.1.1",
+ "embassy-sync",
+ "exact_units",
+ "portable-atomic",
+ "static_cell",
+]
+
+[[package]]
 name = "cc"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -640,6 +653,7 @@ dependencies = [
 name = "h7_embassy"
 version = "0.1.0"
 dependencies = [
+ "canzone",
  "cortex-m",
  "cortex-m-rt",
  "defmt 1.1.1",
@@ -647,7 +661,6 @@ dependencies = [
  "embassy-executor",
  "embassy-stm32",
  "embassy-time",
- "mcan",
  "panic-probe",
  "portable-atomic",
 ]
@@ -721,19 +734,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d1525a2a28c7f4fa0fc98bb91ae755d1e2d1505079e05539e35bc876b5d65ae9"
 dependencies = [
  "regex-automata",
-]
-
-[[package]]
-name = "mcan"
-version = "0.2.2"
-dependencies = [
- "bitfield-struct",
- "cortex-m",
- "defmt 1.1.1",
- "embassy-sync",
- "exact_units",
- "portable-atomic",
- "static_cell",
 ]
 
 [[package]]

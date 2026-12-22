@@ -7,7 +7,17 @@ use defmt_rtt as _;
 // Cargo unifies features, so `cnt/disabled` enabled by any crate in the build compiles out the driver's counters
 // too. `Counters::get` then returns 0 and "no lost frames / no errors" asserts would pass without checking
 // anything (FEATURES.md Q9).
-const _: () = assert!(!cnt::DISABLED, "HIL tests need cnt counters, don't enable cnt's `disabled` feature");
+const _: () = assert!(
+    !cnt::DISABLED,
+    "HIL tests need cnt counters, don't enable cnt's `disabled` feature"
+);
+use canzone::fdcan::Receive;
+use canzone::pac::message_ram::{Esi, FrameFormat};
+use canzone::{
+    ConfigMode, DataBitTiming, DataFieldSize, ExtendedId, FdCan, FdCanInstance, FdCanInstances, Id,
+    MessageRamBuilder, MessageRamLayout, NominalBitTiming, RamBuilderInitialState, RxFifo,
+    RxFrameHeader, StandardId, TxBufferIdx, TxFrameHeader,
+};
 use embassy_stm32::pac::rcc::vals::{Pllm, Plln, Pllsrc};
 use embassy_stm32::rcc::mux::Fdcansel;
 use embassy_stm32::rcc::{
@@ -16,13 +26,6 @@ use embassy_stm32::rcc::{
 use embassy_stm32::time::Hertz;
 use embassy_stm32::{Config, rcc};
 use embassy_time::{Duration, Instant};
-use mcan::fdcan::Receive;
-use mcan::pac::message_ram::{Esi, FrameFormat};
-use mcan::{
-    ConfigMode, DataBitTiming, DataFieldSize, ExtendedId, FdCan, FdCanInstance, FdCanInstances, Id,
-    MessageRamBuilder, MessageRamLayout, NominalBitTiming, RamBuilderInitialState, RxFifo,
-    RxFrameHeader, StandardId, TxBufferIdx, TxFrameHeader,
-};
 
 /// FDCAN kernel clock: 24 MHz HSE bypass / 12 * 128 / 4 (PLL1_Q).
 pub const FDCAN_KERNEL_CLOCK_HZ: u32 = 64_000_000;
@@ -75,7 +78,7 @@ impl Board {
     /// Connects FDCAN1 to its pins (TX PB9, RX PB8, boards/b135.md). Only needed when the core uses the pins,
     /// not in internal loopback. TX is recessive while the instance is in Config mode.
     pub fn connect_fdcan1_pins(&mut self) {
-        mcan::embassy::configure_pins!(
+        canzone::embassy::configure_pins!(
             tx: self.peripherals.PB9.reborrow(),
             rx: self.peripherals.PB8.reborrow()
         );
@@ -86,7 +89,7 @@ impl Board {
 pub const FRAME_TIMEOUT: Duration = Duration::from_millis(10);
 
 /// Writes a dedicated TX buffer, requests transmission and waits until nothing is pending any more.
-pub fn send<M: mcan::fdcan::Transmit>(
+pub fn send<M: canzone::fdcan::Transmit>(
     can: &mut FdCan<M>,
     idx: TxBufferIdx,
     header: TxFrameHeader,

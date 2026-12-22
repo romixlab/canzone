@@ -7,15 +7,15 @@
 #[cfg(test)]
 #[embedded_test::tests]
 mod tests {
-    use embassy_time::{Duration, block_for};
-    use hil_b129::{Board, classic, pattern};
-    use mcan::config::FrameTransmissionConfig;
-    use mcan::config::{GlobalFilter, NonMatchingFilter};
-    use mcan::pac::message_ram::FrameFormat;
-    use mcan::{
+    use canzone::config::FrameTransmissionConfig;
+    use canzone::config::{GlobalFilter, NonMatchingFilter};
+    use canzone::pac::message_ram::FrameFormat;
+    use canzone::{
         Error, ExtendedFilter, ExtendedId, FdCan, FilterAction, FilterMatch, Id,
         InternalLoopbackMode, RxFifo, StandardFilter, StandardId, TxFrameHeader,
     };
+    use embassy_time::{Duration, block_for};
+    use hil_b129::{Board, classic, pattern};
 
     fn ids() -> [Id; 5] {
         // SAFETY: values are in range.
@@ -42,7 +42,7 @@ mod tests {
     fn receive(
         can: &mut FdCan<InternalLoopbackMode>,
         buf: &mut [u8],
-    ) -> (mcan::RxFrameHeader, usize) {
+    ) -> (canzone::RxFrameHeader, usize) {
         receive_from(can, RxFifo::Fifo0, buf)
     }
 
@@ -51,7 +51,7 @@ mod tests {
         can: &mut FdCan<InternalLoopbackMode>,
         fifo: RxFifo,
         buf: &mut [u8],
-    ) -> (mcan::RxFrameHeader, usize) {
+    ) -> (canzone::RxFrameHeader, usize) {
         for _ in 0..100 {
             if let Some(r) = defmt::unwrap!(can.receive_fifo(fifo, buf)) {
                 return r;

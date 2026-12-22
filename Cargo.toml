@@ -1,5 +1,5 @@
 [package]
-name = "mcan"
+name = "canzone"
 version = "0.2.2"
 edition = "2024"
 

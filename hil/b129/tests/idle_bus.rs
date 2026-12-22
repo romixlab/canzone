@@ -6,9 +6,9 @@
 #[cfg(test)]
 #[embedded_test::tests]
 mod tests {
+    use canzone::{Activity, ErrorState};
     use embassy_time::{Duration, block_for};
     use hil_b129::Board;
-    use mcan::{Activity, ErrorState};
 
     #[init]
     fn init() -> Board {
@@ -22,7 +22,10 @@ mod tests {
         let can = board.fdcan1_config();
         let can = defmt::unwrap!(can.into_test_mode().map_err(|(e, _)| e));
         board.wake();
-        defmt::assert!(can.rx_pin(), "RX dominant: bus busy or transceiver not awake");
+        defmt::assert!(
+            can.rx_pin(),
+            "RX dominant: bus busy or transceiver not awake"
+        );
     }
 
     /// Normal mode synchronizes after 11 recessive bits, then idles without errors.
@@ -38,7 +41,10 @@ mod tests {
         defmt::assert_eq!(status.activity, Activity::Idle);
         defmt::assert!(!status.last_error.is_error());
         defmt::assert!(!status.bus_off && !status.error_warning && !status.error_passive);
-        defmt::assert_eq!((counters.transmit, counters.receive, counters.error_logging), (0, 0, 0));
+        defmt::assert_eq!(
+            (counters.transmit, counters.receive, counters.error_logging),
+            (0, 0, 0)
+        );
         defmt::assert!(matches!(status.error_state(), ErrorState::Active));
     }
 

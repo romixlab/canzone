@@ -41,6 +41,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1fd0f2584146f6f2ef48085050886acf353beff7305ebd1ae69500e27c67f64b"
 
 [[package]]
+name = "canzone"
+version = "0.2.2"
+dependencies = [
+ "bitfield-struct",
+ "cortex-m",
+ "defmt",
+ "embassy-sync",
+ "exact_units",
+ "portable-atomic",
+ "static_cell",
+]
+
+[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -188,19 +201,6 @@ checksum = "25ba4bd83f9415b58b4ed8dc5714c76e626a105be4646c02630ad730ad3b5aa4"
 dependencies = [
  "hash32",
  "stable_deref_trait",
-]
-
-[[package]]
-name = "mcan"
-version = "0.2.2"
-dependencies = [
- "bitfield-struct",
- "cortex-m",
- "defmt",
- "embassy-sync",
- "exact_units",
- "portable-atomic",
- "static_cell",
 ]
 
 [[package]]

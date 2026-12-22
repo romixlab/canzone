@@ -6,9 +6,9 @@
 #[cfg(test)]
 #[embedded_test::tests]
 mod tests {
+    use canzone::{Activity, DataFieldSize, TxPinControl};
     use embassy_time::{Duration, block_for};
     use hil_b135::{Board, IDS, classic, fdcan1_config, layout};
-    use mcan::{Activity, DataFieldSize, TxPinControl};
 
     #[init]
     fn init() -> Board {

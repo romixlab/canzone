@@ -7,14 +7,14 @@
 #[cfg(test)]
 #[embedded_test::tests]
 mod tests {
+    use canzone::config::{FrameTransmissionConfig, GlobalFilter, NonMatchingFilter};
+    use canzone::fdcan::{Error, InternalLoopbackMode};
+    use canzone::{
+        DataFieldSize, ExtendedFilter, ExtendedId, FdCan, FdCanInstance, FilterAction, FilterMatch,
+        Id, MessageRamLayout, NominalBitTiming, RxFifo, StandardFilter, StandardId, TxFrameHeader,
+    };
     use embassy_time::{Duration, Instant};
     use hil_b135::{Board, IDS, classic, pattern, receive};
-    use mcan::config::{FrameTransmissionConfig, GlobalFilter, NonMatchingFilter};
-    use mcan::fdcan::{Error, InternalLoopbackMode};
-    use mcan::{
-        DataFieldSize, ExtendedFilter, ExtendedId, FdCan, FdCanInstance, FilterAction, FilterMatch, Id,
-        MessageRamLayout, NominalBitTiming, RxFifo, StandardFilter, StandardId, TxFrameHeader,
-    };
 
     /// TX FIFO elements in the layout below.
     const TX_FIFO: u8 = 8;
@@ -39,7 +39,7 @@ mod tests {
         layout
     }
 
-    fn config(board: &mut Board) -> FdCan<mcan::ConfigMode> {
+    fn config(board: &mut Board) -> FdCan<canzone::ConfigMode> {
         let l = layout(board);
         let can = defmt::unwrap!(board.instances.take_enabled(FdCanInstance::FdCan1));
         let mut can = defmt::unwrap!(can.into_config_mode());
@@ -91,7 +91,11 @@ mod tests {
                 Err(e) => defmt::panic!("transmit: {}", e),
             }
         }
-        defmt::assert!(queued >= TX_FIFO as usize, "FIFO full after {} frames", queued);
+        defmt::assert!(
+            queued >= TX_FIFO as usize,
+            "FIFO full after {} frames",
+            queued
+        );
         defmt::assert!(queued < 16);
         for n in 0..queued {
             let mut buf = [0u8; 8];
@@ -111,7 +115,11 @@ mod tests {
         let mut can = defmt::unwrap!(c.into_internal_loopback());
         for (n, len) in [0, 8, 12, 16, 20, 24, 32, 48, 64].into_iter().enumerate() {
             let data = pattern(n, len);
-            transmit(&mut can, TxFrameHeader::fd_brs(IDS[n % IDS.len()]), &data[..len]);
+            transmit(
+                &mut can,
+                TxFrameHeader::fd_brs(IDS[n % IDS.len()]),
+                &data[..len],
+            );
             let mut buf = [0u8; 64];
             let (h, copied) = receive(&mut can, RxFifo::Fifo0, &mut buf);
             defmt::assert_eq!((h.len as usize, copied), (len, len));
@@ -160,26 +168,41 @@ mod tests {
         defmt::unwrap!(c.set_standard_filter(
             1,
             Some(StandardFilter {
-                matching: FilterMatch::Range { from: sid(0x100), to: sid(0x1FF) },
+                matching: FilterMatch::Range {
+                    from: sid(0x100),
+                    to: sid(0x1FF)
+                },
                 action: FilterAction::StoreInFifo1,
             })
         ));
         defmt::unwrap!(c.set_standard_filter(
             2,
             Some(StandardFilter {
-                matching: FilterMatch::Mask { id: sid(0x520), mask: sid(0x7F0) },
+                matching: FilterMatch::Mask {
+                    id: sid(0x520),
+                    mask: sid(0x7F0)
+                },
                 action: FilterAction::StoreInFifo0,
             })
         ));
         defmt::unwrap!(c.set_extended_filter(
             1,
             Some(ExtendedFilter {
-                matching: FilterMatch::Mask { id: eid(0x1234_5600), mask: eid(0x1FFF_FF00) },
+                matching: FilterMatch::Mask {
+                    id: eid(0x1234_5600),
+                    mask: eid(0x1FFF_FF00)
+                },
                 action: FilterAction::StoreInFifo1,
             })
         ));
-        defmt::assert_eq!(c.set_standard_filter(4, None), Err(Error::FilterIndexOutOfRange));
-        defmt::assert_eq!(c.set_extended_filter(2, None), Err(Error::FilterIndexOutOfRange));
+        defmt::assert_eq!(
+            c.set_standard_filter(4, None),
+            Err(Error::FilterIndexOutOfRange)
+        );
+        defmt::assert_eq!(
+            c.set_extended_filter(2, None),
+            Err(Error::FilterIndexOutOfRange)
+        );
         c.set_global_filter(
             GlobalFilter::reject_all().set_handle_extended_frames(NonMatchingFilter::IntoRxFifo0),
         );
@@ -192,7 +215,10 @@ mod tests {
             (Id::Standard(sid(0x1FF)), Some((RxFifo::Fifo1, Some(1)))),
             (Id::Standard(sid(0x52F)), Some((RxFifo::Fifo0, Some(2)))),
             (Id::Standard(sid(0x530)), None),
-            (Id::Extended(eid(0x1234_56FF)), Some((RxFifo::Fifo1, Some(1)))),
+            (
+                Id::Extended(eid(0x1234_56FF)),
+                Some((RxFifo::Fifo1, Some(1))),
+            ),
             (Id::Extended(eid(0x1234_5700)), Some((RxFifo::Fifo0, None))),
         ];
         for (n, (id, expected)) in cases.into_iter().enumerate() {
@@ -221,7 +247,10 @@ mod tests {
         defmt::unwrap!(c.set_standard_filter(
             0,
             Some(StandardFilter {
-                matching: FilterMatch::Dual(defmt::unwrap!(StandardId::new(0x7FF)), StandardId::ZERO),
+                matching: FilterMatch::Dual(
+                    defmt::unwrap!(StandardId::new(0x7FF)),
+                    StandardId::ZERO
+                ),
                 action: FilterAction::StoreInFifo1,
             })
         ));
@@ -261,7 +290,9 @@ mod tests {
         wait_idle(&can);
         embassy_time::block_for(Duration::from_micros(500));
         // at most the frame that was on the bus arrives
-        defmt::assert!(can.rx_fifo_fill_level(RxFifo::Fifo0) as u32 <= TX_FIFO as u32 - cancelled + 1);
+        defmt::assert!(
+            can.rx_fifo_fill_level(RxFifo::Fifo0) as u32 <= TX_FIFO as u32 - cancelled + 1
+        );
         defmt::assert_eq!(can.tx_fifo_free_level(), TX_FIFO);
     }
 

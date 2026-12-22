@@ -9,31 +9,31 @@
 #![no_std]
 #![no_main]
 
+use canzone::{FdCanInstance, InterruptLine};
 use embassy_stm32::interrupt;
-use mcan::{FdCanInstance, InterruptLine};
 
 #[interrupt]
 fn FDCAN1_IT0() {
-    mcan::on_interrupt(FdCanInstance::FdCan1, InterruptLine::Line0);
+    canzone::on_interrupt(FdCanInstance::FdCan1, InterruptLine::Line0);
 }
 
 #[interrupt]
 fn FDCAN1_IT1() {
-    mcan::on_interrupt(FdCanInstance::FdCan1, InterruptLine::Line1);
+    canzone::on_interrupt(FdCanInstance::FdCan1, InterruptLine::Line1);
 }
 
 #[cfg(test)]
 #[embedded_test::tests]
 mod tests {
+    use canzone::config::FrameTransmissionConfig;
+    use canzone::{
+        ConfigMode, DataBitTiming, DataFieldSize, ErrorState, FdCan, InternalLoopbackMode,
+        Interrupts, LastErrorCode, TransceiverDelayCompensation, TxBufferIdx, TxFrameHeader,
+    };
     use cortex_m::peripheral::NVIC;
     use embassy_stm32::pac::Interrupt;
     use embassy_time::{Duration, Instant};
     use hil_b135::{Board, FRAME_TIMEOUT, IDS, block_on_woken, fdcan1_config, layout};
-    use mcan::config::FrameTransmissionConfig;
-    use mcan::{
-        ConfigMode, DataBitTiming, DataFieldSize, ErrorState, FdCan, InternalLoopbackMode,
-        Interrupts, LastErrorCode, TransceiverDelayCompensation, TxBufferIdx, TxFrameHeader,
-    };
 
     /// FDCAN1 in internal loopback with a wrong TDC offset, error interrupts enabled on line 0.
     fn setup(

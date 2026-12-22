@@ -6,17 +6,17 @@
 #[cfg(test)]
 #[embedded_test::tests]
 mod tests {
+    use canzone::config::{FrameTransmissionConfig, GlobalFilter, NonMatchingFilter};
+    use canzone::fdcan::{Error, InternalLoopbackMode};
+    use canzone::pac::message_ram::FrameFormat;
+    use canzone::{DataFieldSize, FdCan, MessageRamLayout, RxFifo, TxFrameHeader};
     use hil_b135::{Board, IDS, classic, fdcan1_config, layout, pattern, receive, send};
-    use mcan::config::{FrameTransmissionConfig, GlobalFilter, NonMatchingFilter};
-    use mcan::fdcan::{Error, InternalLoopbackMode};
-    use mcan::pac::message_ram::FrameFormat;
-    use mcan::{DataFieldSize, FdCan, MessageRamLayout, RxFifo, TxFrameHeader};
 
     /// FDCAN1 in internal loopback, see [fdcan1_config].
     fn loopback(
         board: &mut Board,
         layout: MessageRamLayout,
-        configure: impl FnOnce(&mut FdCan<mcan::ConfigMode>),
+        configure: impl FnOnce(&mut FdCan<canzone::ConfigMode>),
     ) -> FdCan<InternalLoopbackMode> {
         let mut can = fdcan1_config(board, layout);
         configure(&mut can);

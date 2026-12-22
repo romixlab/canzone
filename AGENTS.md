@@ -1,6 +1,6 @@
 # Working on this crate
 
-`mcan` is a stand-alone `no_std` driver for the Bosch M_CAN / ST FDCAN peripheral. Intended targets: STM32 H7,
+`canzone` is a stand-alone `no_std` driver for the Bosch M_CAN / ST FDCAN peripheral. Intended targets: STM32 H7,
 H5, G0, G4 and L5. Today only H7 and (partially) G0 exist.
 It has no external PAC or HAL dependency: registers live in `src/pac` (generated from stm32-data). Optional
 async support is built on embassy-sync. Design goals are listed in [README.md](README.md).

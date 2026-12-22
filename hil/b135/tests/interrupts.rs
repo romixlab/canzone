@@ -7,32 +7,32 @@
 #![no_std]
 #![no_main]
 
+use canzone::{FdCanInstance, InterruptLine};
 use embassy_stm32::interrupt;
-use mcan::{FdCanInstance, InterruptLine};
 
 #[interrupt]
 fn FDCAN1_IT0() {
-    mcan::on_interrupt(FdCanInstance::FdCan1, InterruptLine::Line0);
+    canzone::on_interrupt(FdCanInstance::FdCan1, InterruptLine::Line0);
 }
 
 #[interrupt]
 fn FDCAN1_IT1() {
-    mcan::on_interrupt(FdCanInstance::FdCan1, InterruptLine::Line1);
+    canzone::on_interrupt(FdCanInstance::FdCan1, InterruptLine::Line1);
 }
 
 #[cfg(test)]
 #[embedded_test::tests]
 mod tests {
+    use canzone::config::FdCanConfig;
+    use canzone::{
+        DataFieldSize, FdCan, FdCanInstance, InternalLoopbackMode, InterruptLine, Interrupts,
+        RxFifo, on_interrupt,
+    };
     use cortex_m::peripheral::NVIC;
     use embassy_stm32::pac::Interrupt;
     use embassy_time::{Duration, block_for};
     use hil_b135::{
         Board, IDS, block_on_woken, classic, fdcan1_config, layout, pattern, receive, send,
-    };
-    use mcan::config::FdCanConfig;
-    use mcan::{
-        DataFieldSize, FdCan, FdCanInstance, InternalLoopbackMode, InterruptLine, Interrupts,
-        RxFifo, on_interrupt,
     };
 
     const IT0: Interrupt = Interrupt::FDCAN1_IT0;
@@ -43,7 +43,7 @@ mod tests {
         board: &mut Board,
         interrupts: Interrupts,
         line1: Interrupts,
-    ) -> (FdCan<InternalLoopbackMode>, mcan::TxBufferIdx) {
+    ) -> (FdCan<InternalLoopbackMode>, canzone::TxBufferIdx) {
         let (l, tx) = layout(
             board,
             (4, DataFieldSize::_8Bytes),
@@ -56,7 +56,7 @@ mod tests {
     }
 
     /// Sends one frame and waits until it has been received too.
-    fn send_one(can: &mut FdCan<InternalLoopbackMode>, tx: mcan::TxBufferIdx, n: usize) {
+    fn send_one(can: &mut FdCan<InternalLoopbackMode>, tx: canzone::TxBufferIdx, n: usize) {
         send(can, tx, classic(IDS[n % IDS.len()]), &pattern(n, 8)[..8]);
         block_for(Duration::from_micros(200));
     }

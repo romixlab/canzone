@@ -6,8 +6,8 @@
 #[cfg(test)]
 #[embedded_test::tests]
 mod tests {
+    use canzone::{Error, FdCanInstance};
     use hil_b129::Board;
-    use mcan::{Error, FdCanInstance};
 
     #[init]
     fn init() -> Board {

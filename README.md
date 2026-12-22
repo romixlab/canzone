@@ -1,4 +1,6 @@
-# A try at writing Bosch MCAN Rust driver
+# canzone
+
+`no_std` Rust driver for the Bosch M_CAN / ST FDCAN peripheral.
 
 Feature status, plans and known bugs: see [FEATURES.md](FEATURES.md) (source of truth).
 Contributor / agent instructions: see [AGENTS.md](AGENTS.md).

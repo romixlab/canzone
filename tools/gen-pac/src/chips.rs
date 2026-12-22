@@ -1,10 +1,10 @@
-//! The chips mcan supports and what the generator needs to know about them beyond stm32-metapac's metadata.
+//! The chips canzone supports and what the generator needs to know about them beyond stm32-metapac's metadata.
 
 use crate::metadata::ChipInfo;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub struct Chip {
-    /// mcan cargo feature.
+    /// canzone cargo feature.
     pub feature: &'static str,
     /// stm32-metapac chip used as the reference for addresses and RCC bits (`src/chips/<chip>`).
     pub chip: &'static str,

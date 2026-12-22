@@ -7,19 +7,19 @@
 #[cfg(test)]
 #[embedded_test::tests]
 mod tests {
+    use canzone::config::FrameTransmissionConfig;
+    use canzone::fdcan::NormalOperationMode;
+    use canzone::pac::message_ram::{Esi, FrameFormat};
+    use canzone::{
+        DataBitTiming, DataFieldSize, ExtendedId, FdCan, Id, NominalBitTiming, RxFifo, StandardId,
+        TxBufferIdx, TxFrameHeader,
+    };
     use embassy_stm32::gpio::{Level, Output, Speed};
     use embassy_time::{Duration, block_for};
     use hil_b135::{Board, fdcan1_config, layout, receive_before, send};
     use hil_common::{
         FIRST_FRAME_TIMEOUT_MS, FRAME_GAP_TIMEOUT_MS, FRAMES, Received, SOAK_FRAMES, check, frame,
         payload,
-    };
-    use mcan::config::FrameTransmissionConfig;
-    use mcan::fdcan::NormalOperationMode;
-    use mcan::pac::message_ram::{Esi, FrameFormat};
-    use mcan::{
-        DataBitTiming, DataFieldSize, ExtendedId, FdCan, Id, NominalBitTiming, RxFifo, StandardId,
-        TxBufferIdx, TxFrameHeader,
     };
 
     #[init]
@@ -31,9 +31,17 @@ mod tests {
     fn termination(board: &mut Board, on: bool) {
         // SAFETY: the pins are only used here, and dropped (floating, relay keeps its state) afterwards.
         let mut pin = if on {
-            Output::new(unsafe { board.peripherals.PC13.clone_unchecked() }, Level::Low, Speed::Low)
+            Output::new(
+                unsafe { board.peripherals.PC13.clone_unchecked() },
+                Level::Low,
+                Speed::Low,
+            )
         } else {
-            Output::new(unsafe { board.peripherals.PE4.clone_unchecked() }, Level::Low, Speed::Low)
+            Output::new(
+                unsafe { board.peripherals.PE4.clone_unchecked() },
+                Level::Low,
+                Speed::Low,
+            )
         };
         pin.set_high();
         block_for(Duration::from_millis(30));
@@ -45,7 +53,11 @@ mod tests {
     /// point on both), 8 RX FIFO0 elements of 64 bytes.
     fn bus_up(board: &mut Board) -> (FdCan<NormalOperationMode>, TxBufferIdx) {
         board.connect_fdcan1_pins();
-        let (l, tx) = layout(board, (8, DataFieldSize::_64Bytes), (0, DataFieldSize::_8Bytes));
+        let (l, tx) = layout(
+            board,
+            (8, DataFieldSize::_64Bytes),
+            (0, DataFieldSize::_8Bytes),
+        );
         let mut can = fdcan1_config(board, l);
         can.set_nominal_bit_timing(defmt::unwrap!(NominalBitTiming::new(1, 52, 11, 11)));
         can.set_data_bit_timing(defmt::unwrap!(DataBitTiming::new(1, 26, 5, 5)));
@@ -58,7 +70,10 @@ mod tests {
         let counters = can.error_counters();
         let status = can.protocol_status();
         defmt::info!("{} {}", status, counters);
-        defmt::assert_eq!((counters.transmit, counters.receive, counters.error_logging), (0, 0, 0));
+        defmt::assert_eq!(
+            (counters.transmit, counters.receive, counters.error_logging),
+            (0, 0, 0)
+        );
         defmt::assert!(!status.last_error.is_error() && !status.data_last_error.is_error());
         defmt::assert!(!status.bus_off && !status.error_warning && !status.error_passive);
     }
@@ -73,7 +88,11 @@ mod tests {
                 Id::Standard(defmt::unwrap!(StandardId::new(fr.id as u16)))
             };
             let header = TxFrameHeader {
-                frame_format: if fr.fd { FrameFormat::FD } else { FrameFormat::Classic },
+                frame_format: if fr.fd {
+                    FrameFormat::FD
+                } else {
+                    FrameFormat::Classic
+                },
                 id,
                 bit_rate_switching: fr.brs,
                 error_state: Esi::EsiDependsOnErrorPassive,
@@ -110,7 +129,10 @@ mod tests {
                 defmt::panic!("frame {} differs: {}", n, what);
             }
         }
-        defmt::assert!(!can.take_rx_fifo_message_lost(RxFifo::Fifo0), "RX FIFO overrun");
+        defmt::assert!(
+            !can.take_rx_fifo_message_lost(RxFifo::Fifo0),
+            "RX FIFO overrun"
+        );
     }
 
     /// Connects the 120 ohm termination (B129A has none). The relay latches, so this is needed once.
@@ -170,7 +192,11 @@ mod tests {
             defmt::info!("FDCAN_CKDIV {=u32:#x}", ckdiv);
         }
         board.connect_fdcan1_pins();
-        let (l, _) = layout(&mut board, (8, DataFieldSize::_64Bytes), (0, DataFieldSize::_8Bytes));
+        let (l, _) = layout(
+            &mut board,
+            (8, DataFieldSize::_64Bytes),
+            (0, DataFieldSize::_8Bytes),
+        );
         let mut can = fdcan1_config(&mut board, l);
         can.set_nominal_bit_timing(defmt::unwrap!(NominalBitTiming::new(1, 52, 11, 11)));
         can.set_data_bit_timing(defmt::unwrap!(DataBitTiming::new(1, 26, 5, 5)));
@@ -180,7 +206,12 @@ mod tests {
             block_for(Duration::from_millis(1000));
             let c = can.error_counters();
             let s = can.protocol_status();
-            defmt::info!("B135 {} {} rx fifo {}", s, c, can.rx_fifo_fill_level(RxFifo::Fifo0));
+            defmt::info!(
+                "B135 {} {} rx fifo {}",
+                s,
+                c,
+                can.rx_fifo_fill_level(RxFifo::Fifo0)
+            );
         }
     }
 
@@ -190,7 +221,11 @@ mod tests {
     #[test]
     fn expect_silence(mut board: Board) {
         board.connect_fdcan1_pins();
-        let (l, _) = layout(&mut board, (8, DataFieldSize::_64Bytes), (0, DataFieldSize::_8Bytes));
+        let (l, _) = layout(
+            &mut board,
+            (8, DataFieldSize::_64Bytes),
+            (0, DataFieldSize::_8Bytes),
+        );
         let mut can = fdcan1_config(&mut board, l);
         can.set_nominal_bit_timing(defmt::unwrap!(NominalBitTiming::new(1, 52, 11, 11)));
         can.set_data_bit_timing(defmt::unwrap!(DataBitTiming::new(1, 26, 5, 5)));
@@ -209,8 +244,19 @@ mod tests {
                 }
             }
         }
-        defmt::info!("standby frames {}, awake frames {}", standby_frames, awake_frames);
-        defmt::assert_eq!(standby_frames, 0, "a frame reached the bus with the transceiver in standby");
-        defmt::assert!(awake_frames >= 1, "the frame after wake-up never arrived: sender dead or bus broken");
+        defmt::info!(
+            "standby frames {}, awake frames {}",
+            standby_frames,
+            awake_frames
+        );
+        defmt::assert_eq!(
+            standby_frames,
+            0,
+            "a frame reached the bus with the transceiver in standby"
+        );
+        defmt::assert!(
+            awake_frames >= 1,
+            "the frame after wake-up never arrived: sender dead or bus broken"
+        );
     }
 }

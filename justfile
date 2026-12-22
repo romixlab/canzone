@@ -1,4 +1,4 @@
-# mcan: no_std driver for the Bosch M_CAN / ST FDCAN peripheral.
+# canzone: no_std driver for the Bosch M_CAN / ST FDCAN peripheral.
 
 # `just jobs=N <recipe>` caps build and test parallelism for that run; unset leaves CARGO_BUILD_JOBS and
 # NEXTEST_TEST_THREADS as inherited.

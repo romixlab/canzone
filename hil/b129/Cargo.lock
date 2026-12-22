@@ -95,6 +95,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1fd0f2584146f6f2ef48085050886acf353beff7305ebd1ae69500e27c67f64b"
 
 [[package]]
+name = "canzone"
+version = "0.2.2"
+dependencies = [
+ "bitfield-struct",
+ "cortex-m",
+ "defmt 1.1.1",
+ "embassy-sync",
+ "exact_units",
+ "portable-atomic",
+ "static_cell",
+]
+
+[[package]]
 name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -635,6 +648,7 @@ dependencies = [
 name = "hil-b129"
 version = "0.1.0"
 dependencies = [
+ "canzone",
  "cnt",
  "cortex-m",
  "cortex-m-rt",
@@ -644,7 +658,6 @@ dependencies = [
  "embassy-time",
  "embedded-test",
  "hil-common",
- "mcan",
  "portable-atomic",
 ]
 
@@ -663,19 +676,6 @@ name = "litrs"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "11d3d7f243d5c5a8b9bb5d6dd2b1602c0cb0b9db1621bafc7ed66e35ff9fe092"
-
-[[package]]
-name = "mcan"
-version = "0.2.2"
-dependencies = [
- "bitfield-struct",
- "cortex-m",
- "defmt 1.1.1",
- "embassy-sync",
- "exact_units",
- "portable-atomic",
- "static_cell",
-]
 
 [[package]]
 name = "memchr"

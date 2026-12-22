@@ -1,6 +1,13 @@
 #![no_std]
 #![no_main]
 
+use canzone::{
+    DataFieldSize, ErrorState, FdCanInstance, Id, InterruptLine, NominalBitTiming, StandardId,
+    TxBufferIdx, TxFrameHeader,
+};
+use canzone::{
+    MessageRamBuilder, MessageRamBuilderError, MessageRamLayout, RamBuilderInitialState,
+};
 use cortex_m::peripheral::NVIC;
 use defmt::*;
 use embassy_executor::Spawner;
@@ -13,11 +20,6 @@ use embassy_stm32::rcc::{
 use embassy_stm32::time::Hertz;
 use embassy_stm32::{Config, interrupt, rcc};
 use embassy_time::Timer;
-use mcan::{
-    DataFieldSize, ErrorState, FdCanInstance, Id, InterruptLine, NominalBitTiming, StandardId,
-    TxBufferIdx, TxFrameHeader,
-};
-use mcan::{MessageRamBuilder, MessageRamBuilderError, MessageRamLayout, RamBuilderInitialState};
 use {defmt_rtt as _, panic_probe as _};
 
 #[embassy_executor::main]
@@ -52,11 +54,11 @@ async fn main(_spawner: Spawner) {
     // Timer::after_millis(50).await;
     // term1_en.set_low();
 
-    mcan::embassy::configure_pins!(tx: p.PB9, rx: p.PB8);
+    canzone::embassy::configure_pins!(tx: p.PB9, rx: p.PB8);
 
-    let (mut can_instances, builder) = unwrap!(mcan::FdCanInstances::new());
+    let (mut can_instances, builder) = unwrap!(canzone::FdCanInstances::new());
     let (layout_fdcan1, _builder, tx_buffers) = unwrap!(layout_fdcan_ram(builder));
-    let can = unwrap!(can_instances.take_enabled(mcan::FdCanInstance::FdCan1));
+    let can = unwrap!(can_instances.take_enabled(canzone::FdCanInstance::FdCan1));
 
     let mut can = unwrap!(can.into_config_mode());
     can.set_nominal_bit_timing(unwrap!(NominalBitTiming::new(1, 55, 8, 1)));
@@ -124,10 +126,10 @@ fn layout_fdcan_ram(
 
 #[interrupt]
 fn FDCAN1_IT0() {
-    mcan::on_interrupt(FdCanInstance::FdCan1, InterruptLine::Line0);
+    canzone::on_interrupt(FdCanInstance::FdCan1, InterruptLine::Line0);
 }
 
 #[interrupt]
 fn FDCAN1_IT1() {
-    mcan::on_interrupt(FdCanInstance::FdCan1, InterruptLine::Line1);
+    canzone::on_interrupt(FdCanInstance::FdCan1, InterruptLine::Line1);
 }

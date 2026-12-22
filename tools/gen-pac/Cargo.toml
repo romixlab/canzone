@@ -3,7 +3,7 @@ name = "gen-pac"
 version = "0.0.0"
 edition = "2024"
 publish = false
-description = "Generates mcan's src/pac from a pinned stm32-metapac (FEATURES.md P7a)"
+description = "Generates canzone's src/pac from a pinned stm32-metapac (FEATURES.md P7a)"
 
 [dependencies]
 anyhow = "1"

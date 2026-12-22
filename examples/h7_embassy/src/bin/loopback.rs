@@ -3,6 +3,12 @@
 #![no_std]
 #![no_main]
 
+use canzone::MessageRamBuilder;
+use canzone::pac::message_ram::{Esi, FrameFormat};
+use canzone::{
+    DataFieldSize, ExtendedId, Id, MessageRamBuilderError, MessageRamLayout, NominalBitTiming,
+    RamBuilderInitialState, RxFifo, StandardId, TxBufferIdx, TxFrameHeader,
+};
 use defmt::*;
 use embassy_executor::Spawner;
 use embassy_stm32::pac::rcc::vals::{Pllm, Plln, Pllsrc};
@@ -13,12 +19,6 @@ use embassy_stm32::rcc::{
 use embassy_stm32::time::Hertz;
 use embassy_stm32::{Config, rcc};
 use embassy_time::{Duration, Instant, Timer};
-use mcan::MessageRamBuilder;
-use mcan::pac::message_ram::{Esi, FrameFormat};
-use mcan::{
-    DataFieldSize, ExtendedId, Id, MessageRamBuilderError, MessageRamLayout, NominalBitTiming,
-    RamBuilderInitialState, RxFifo, StandardId, TxBufferIdx, TxFrameHeader,
-};
 use {defmt_rtt as _, panic_probe as _};
 
 #[embassy_executor::main]
@@ -44,9 +44,9 @@ async fn main(_spawner: Spawner) {
     config.rcc.mux.fdcansel = Fdcansel::PLL1_Q;
     let _p = embassy_stm32::init(config);
 
-    let (mut can_instances, builder) = unwrap!(mcan::FdCanInstances::new());
+    let (mut can_instances, builder) = unwrap!(canzone::FdCanInstances::new());
     let (layout, tx) = unwrap!(layout_fdcan_ram(builder));
-    let can = unwrap!(can_instances.take_enabled(mcan::FdCanInstance::FdCan1));
+    let can = unwrap!(can_instances.take_enabled(canzone::FdCanInstance::FdCan1));
 
     let mut can = unwrap!(can.into_config_mode());
     // 64 MHz / 64 quanta = 1 Mbit/s

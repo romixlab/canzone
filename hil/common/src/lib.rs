@@ -1,6 +1,6 @@
 //! Frames both boards of a board <-> board HIL test agree on (FEATURES.md Q5a). The sender builds frame `n`
 //! from [frame], the receiver checks what arrived with [check]. Plain integers only, so the crate builds for
-//! any target and doesn't depend on mcan.
+//! any target and doesn't depend on canzone.
 #![no_std]
 
 /// Nominal and data bit rate both boards are configured for (Mbit/s).

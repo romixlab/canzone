@@ -7,16 +7,16 @@
 #[cfg(test)]
 #[embedded_test::tests]
 mod tests {
+    use canzone::config::FrameTransmissionConfig;
+    use canzone::fdcan::{Receive, Transmit};
+    use canzone::pac::message_ram::{Esi, FrameFormat};
+    use canzone::{Error, ExtendedId, FdCan, Id, RxFifo, StandardId, TxFrameHeader};
     use embassy_time::{Duration, Instant};
     use hil_b129::Board;
     use hil_common::{
         FIRST_FRAME_TIMEOUT_MS, FRAME_GAP_TIMEOUT_MS, FRAMES, Received, SOAK_FRAMES, check, frame,
         payload,
     };
-    use mcan::config::FrameTransmissionConfig;
-    use mcan::fdcan::{Receive, Transmit};
-    use mcan::pac::message_ram::{Esi, FrameFormat};
-    use mcan::{Error, ExtendedId, FdCan, Id, RxFifo, StandardId, TxFrameHeader};
 
     #[init]
     fn init() -> Board {
@@ -24,7 +24,7 @@ mod tests {
     }
 
     /// FDCAN1 in normal mode on the bus, FD with BRS allowed.
-    fn bus_up(board: &mut Board) -> FdCan<mcan::fdcan::NormalOperationMode> {
+    fn bus_up(board: &mut Board) -> FdCan<canzone::fdcan::NormalOperationMode> {
         board.connect_fdcan1_pins();
         let mut can = board.fdcan1_config();
         can.set_frame_transmit(FrameTransmissionConfig::AllowFdCanAndBRS);
@@ -36,7 +36,10 @@ mod tests {
         let counters = can.error_counters();
         let status = can.protocol_status();
         defmt::info!("{} {}", status, counters);
-        defmt::assert_eq!((counters.transmit, counters.receive, counters.error_logging), (0, 0, 0));
+        defmt::assert_eq!(
+            (counters.transmit, counters.receive, counters.error_logging),
+            (0, 0, 0)
+        );
         defmt::assert!(!status.last_error.is_error() && !status.data_last_error.is_error());
         defmt::assert!(!status.bus_off && !status.error_warning && !status.error_passive);
     }
@@ -51,7 +54,11 @@ mod tests {
                 Id::Standard(defmt::unwrap!(StandardId::new(fr.id as u16)))
             };
             let header = TxFrameHeader {
-                frame_format: if fr.fd { FrameFormat::FD } else { FrameFormat::Classic },
+                frame_format: if fr.fd {
+                    FrameFormat::FD
+                } else {
+                    FrameFormat::Classic
+                },
                 id,
                 bit_rate_switching: fr.brs,
                 error_state: Esi::EsiDependsOnErrorPassive,
@@ -74,7 +81,10 @@ mod tests {
         }
         let deadline = Instant::now() + Duration::from_millis(FRAME_GAP_TIMEOUT_MS);
         while !can.is_idle() {
-            defmt::assert!(Instant::now() < deadline, "frames still pending: no ACK from the other node?");
+            defmt::assert!(
+                Instant::now() < deadline,
+                "frames still pending: no ACK from the other node?"
+            );
         }
     }
 
@@ -108,11 +118,21 @@ mod tests {
                 let lost = can.take_rx_fifo_message_lost(RxFifo::Fifo0);
                 defmt::panic!(
                     "frame {} differs: {} (got id {:#x} ext {} fd {} len {}, FIFO overrun {}, fill {})",
-                    n, what, id, extended, rx.fd, rx.len, lost, can.rx_fifo_fill_level(RxFifo::Fifo0)
+                    n,
+                    what,
+                    id,
+                    extended,
+                    rx.fd,
+                    rx.len,
+                    lost,
+                    can.rx_fifo_fill_level(RxFifo::Fifo0)
                 );
             }
         }
-        defmt::assert!(!can.take_rx_fifo_message_lost(RxFifo::Fifo0), "RX FIFO overrun");
+        defmt::assert!(
+            !can.take_rx_fifo_message_lost(RxFifo::Fifo0),
+            "RX FIFO overrun"
+        );
     }
 
     /// Sends [FRAMES] once.
@@ -191,12 +211,18 @@ mod tests {
         for _ in 0..3 {
             defmt::unwrap!(can.transmit(header_0(), &[1, 2, 3]));
         }
-        defmt::assert!(matches!(can.transmit(header_0(), &[4]), Err(Error::TxQueueFull)));
+        defmt::assert!(matches!(
+            can.transmit(header_0(), &[4]),
+            Err(Error::TxQueueFull)
+        ));
         embassy_time::block_for(Duration::from_millis(100));
         let (c, st) = (can.error_counters(), can.protocol_status());
         defmt::info!("{} {}", st, c);
         defmt::assert!(!can.is_idle(), "frames were sent without an ACK");
-        defmt::assert!(matches!(st.last_error, mcan::LastErrorCode::Ack), "last error is not Ack");
+        defmt::assert!(
+            matches!(st.last_error, canzone::LastErrorCode::Ack),
+            "last error is not Ack"
+        );
         defmt::assert!(st.error_passive && c.transmit >= 128, "TEC {}", c.transmit);
         defmt::assert!(!st.bus_off);
     }
@@ -212,7 +238,10 @@ mod tests {
         embassy_time::block_for(Duration::from_millis(500));
         let (c, st) = (can.error_counters(), can.protocol_status());
         defmt::info!("standby: {} {}", st, c);
-        defmt::assert!(matches!(st.last_error, mcan::LastErrorCode::Bit0), "expected Bit0 with the bus cut off");
+        defmt::assert!(
+            matches!(st.last_error, canzone::LastErrorCode::Bit0),
+            "expected Bit0 with the bus cut off"
+        );
     }
 
     /// Same sender with the transceiver awake, id 0x555: it must reach `expect_silence`, so the silence in
