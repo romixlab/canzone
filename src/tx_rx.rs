@@ -303,8 +303,8 @@ impl RxFrameHeader {
     }
 }
 
-/// Takes the oldest frame out of `fifo`, reading the element at an index with `read`. `None` when the FIFO is empty.
-/// If `read` fails, the frame stays in the FIFO.
+/// Takes one frame out of `fifo`, reading the element at an index with `read`. `None` when the FIFO is empty. If `read`
+/// fails, the frame stays in the FIFO. See [take_element] for which frame it is, and for repeated reads.
 pub(crate) fn take_fifo_frame(
     instance: FdCanInstance,
     can: Fdcan,
@@ -330,6 +330,10 @@ impl<M: Receive> FdCan<M> {
     ///
     /// Reads the element at RXFxS.FxGI and acknowledges it via RXFxA.FxAI, which frees it and advances the
     /// get index (RM0468 FDCAN "Rx FIFOs", Bosch M_CAN user manual "Rx FIFOs").
+    ///
+    /// In overwrite mode, a full FIFO gives its second-oldest frame and drops the oldest one, see
+    /// [the module](crate::rx_fifo_config). If frames arrive faster than one can be read, returns
+    /// [Error::RxFifoOverwritten]; the next call may succeed.
     pub fn receive_fifo(
         &mut self,
         fifo: RxFifo,

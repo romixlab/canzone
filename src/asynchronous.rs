@@ -111,13 +111,14 @@ impl RxFifoReceiver {
     /// Waits for a frame, takes it out of the FIFO and copies its data into `buf`.
     ///
     /// Returns the header and the number of bytes written to `buf`, at once if a frame is already waiting. If `buf` is
-    /// too short, returns [Error::BufferTooSmall] and leaves the frame in the FIFO. Cancel-safe.
+    /// too short, returns [Error::BufferTooSmall] and leaves the frame in the FIFO. Overwrite mode adds
+    /// [Error::RxFifoOverwritten], see [FdCan::receive_fifo]. Cancel-safe.
     pub async fn receive(&mut self, buf: &mut [u8]) -> Result<(RxFrameHeader, usize), Error> {
         let waker = &rx_wakers(self.instance).fifos[self.fifo.nr()];
         receive_with(waker, || self.try_receive(buf)).await
     }
 
-    /// Like [FdCan::receive_fifo]: takes the oldest frame, `None` if there is none.
+    /// Like [FdCan::receive_fifo], with the same errors: takes a frame, `None` if there is none.
     pub fn try_receive(&mut self, buf: &mut [u8]) -> Result<Option<(RxFrameHeader, usize)>, Error> {
         let (instance, fifo) = (self.instance, self.fifo);
         take_fifo_frame(instance, instance.regs(), fifo, |idx| {
