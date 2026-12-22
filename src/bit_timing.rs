@@ -1,7 +1,7 @@
 //! Bit timing calculator: segments for a bit rate and a sample point.
 //!
-//! [BitTimingCalculator] looks at every prescaler and every number of time quanta per bit that fits the registers, and
-//! returns the closest timing with its real errors, or why nothing is within the tolerance. Everything is `const`, so
+//! Of all timings that fit the registers, [BitTimingCalculator] returns the closest one with its real errors, or why
+//! nothing is within the tolerance. Everything is `const`, so
 //! a set for a fixed kernel clock costs nothing at run time and a clock that can't make the bit rate doesn't compile:
 //!
 //! ```
@@ -29,6 +29,14 @@
 //! assert_eq!(TIMING.nominal.timing.quanta_per_bit(), 160);
 //! assert_eq!(TIMING.data.timing.quanta_per_bit(), 40);
 //! ```
+//!
+//! # Where the results go beyond the reference manuals
+//!
+//! - The synchronization jump width is as long as the shorter segment, so it can equal the second one. RM0468 Rev 3
+//!   wants NSJW smaller than NTSEG2 (p. 2571) and DSJW smaller than DTSEG2 (p. 2567). RM0444 Rev 6 (p. 1216 and 1220)
+//!   has no such rule.
+//! - A nominal bit has up to 385 time quanta, as many as the fields of FDCAN_NBTP hold. RM0468 Rev 3 p. 2571 and
+//!   RM0444 Rev 6 p. 1220 name 4 to 81.
 
 use core::cmp::Ordering;
 
@@ -240,14 +248,17 @@ impl BitTimingCalculator {
     /// The timing of both phases, with the same prescaler when one has both within the tolerance.
     ///
     /// Equal time quanta keep the phase error small where the bit rate switches. Of several common prescalers the one
-    /// with the smallest sum of errors wins. Without one, each phase gets its own closest timing.
+    /// with the smallest sum of bit rate errors wins, then of sample point errors, then the smallest prescaler. The
+    /// errors are compared as [Calculated] gives them, rounded up to whole ppm and ‰: a smaller difference doesn't
+    /// count. Without a common prescaler, each phase gets its own closest timing.
     pub const fn fd(
         &self,
         nominal: BitTimingTarget,
         data: BitTimingTarget,
         compensation: DelayCompensation,
     ) -> Result<FdBitTiming, CalculationError> {
-        if data.bit_rate.get() < nominal.bit_rate.get() {
+        // a data bit rate of 0 is refused as such below
+        if data.bit_rate.get() != 0 && data.bit_rate.get() < nominal.bit_rate.get() {
             return Err(CalculationError {
                 phase: BitPhase::Data,
                 reason: CalculationErrorReason::DataSlowerThanNominal,
@@ -331,8 +342,9 @@ const fn data_limits(compensation: DelayCompensation) -> Limits {
 
 /// A [BitTimingTarget] with its clock and tolerance: the bit rate is within 1..=`clock`.
 ///
-/// No product below overflows: with at least one whole quantum per bit, `bit_rate * divisor` is at most
-/// `clock * 385 < 2^41`, which leaves room for a factor of 10^6 or for another divisor (< 2^18).
+/// No product below overflows: `bit_rate * divisor` is at most `clock * 386 < 2^41`, as a bit has at most 385 quanta
+/// and the prescaler is at most one above the ideal one. That leaves room for a factor of 10^6 or for another divisor
+/// (< 2^18).
 #[derive(Clone, Copy)]
 struct Goal {
     clock: u64,
@@ -378,11 +390,12 @@ impl Candidate {
         )
     }
 
-    /// The closer bit rate, then the closer sample point. A draw keeps `old`, found at the smaller prescaler.
+    /// The closer bit rate, then the closer sample point, then the smaller prescaler. A draw keeps `old`.
     const fn or_closer_rate(self, old: Option<Self>) -> Self {
         let Some(old) = old else { return self };
         match (self.compare_rate(&old), self.compare_sample_point(&old)) {
             (Ordering::Less, _) | (Ordering::Equal, Ordering::Less) => self,
+            (Ordering::Equal, Ordering::Equal) if self.prescaler < old.prescaler => self,
             _ => old,
         }
     }
@@ -424,29 +437,38 @@ impl Found {
             (None, None, Some(closest)) => Err(CalculationErrorReason::BitRateOutOfTolerance {
                 closest: goal.bit_rate_error(&closest),
             }),
-            // not reached: a prescaler of 1 always gives a candidate
+            // not reached: the search always gives a candidate
             (None, None, None) => Err(CalculationErrorReason::BitRateAboveKernelClock),
         }
     }
 }
 
 impl Goal {
-    /// The best of all prescalers.
+    /// The best of all timings.
+    ///
+    /// Tries each number of quanta with the prescalers next to the ideal one. The others only have a larger bit rate
+    /// error: the sample point doesn't depend on the prescaler. Trying them all takes so many steps that the compiler
+    /// refuses it in a `const` (lint `long_running_const_eval`).
     const fn search(&self, limits: &Limits) -> Found {
         let mut found = Found::NOTHING;
-        let mut prescaler = 1;
-        while prescaler <= limits.max_prescaler {
-            found = self.search_prescaler(limits, prescaler, found);
-            prescaler += 1;
+        let mut quanta = limits.min_quanta();
+        while quanta <= limits.max_quanta() {
+            let ideal = self.clock / (self.bit_rate * quanta);
+            let below = min(max(ideal, 1), limits.max_prescaler);
+            let above = min(ideal + 1, limits.max_prescaler);
+            found = self.consider(found, self.candidate(limits, below, quanta));
+            found = self.consider(found, self.candidate(limits, above, quanta));
+            quanta += 1;
         }
         found
     }
 
-    /// The best of `found` and all timings with `prescaler`.
+    /// The best timing with `prescaler`.
     ///
     /// Goes from the ideal number of quanta outwards. The bit rate error only grows on the way, so each direction ends
     /// at the first timing that fits, or that is out of the bit rate tolerance.
-    const fn search_prescaler(&self, limits: &Limits, prescaler: u64, mut found: Found) -> Found {
+    const fn search_prescaler(&self, limits: &Limits, prescaler: u64) -> Found {
+        let mut found = Found::NOTHING;
         let ideal = self.clock / (self.bit_rate * prescaler);
         if ideal == 0 {
             // Less than one quantum per bit: the bit rate would be off by more than half.
@@ -625,8 +647,8 @@ const fn common_prescaler(
     let mut best_errors = (u64::MAX, u64::MAX);
     let mut prescaler = 1;
     while prescaler <= limits.max_prescaler {
-        let n = nominal.search_prescaler(&NOMINAL, prescaler, Found::NOTHING);
-        let d = data.search_prescaler(&limits, prescaler, Found::NOTHING);
+        let n = nominal.search_prescaler(&NOMINAL, prescaler);
+        let d = data.search_prescaler(&limits, prescaler);
         if let (Some(n), Some(d)) = (n.fitting, d.fitting) {
             let rate = nominal.bit_rate_error_size(&n) + data.bit_rate_error_size(&d);
             let sample = nominal.sample_point_error_size(&n) + data.sample_point_error_size(&d);
@@ -891,9 +913,7 @@ mod tests {
                     let common = (1..=32).any(|prescaler| {
                         let fits = |target, limits: &Limits| {
                             let goal = calculator.goal(target).unwrap();
-                            goal.search_prescaler(limits, prescaler, Found::NOTHING)
-                                .fitting
-                                .is_some()
+                            goal.search_prescaler(limits, prescaler).fitting.is_some()
                         };
                         fits(nominal, &NOMINAL) && fits(data, &data_limits(DelayCompensation::Off))
                     });
@@ -1113,6 +1133,17 @@ mod tests {
                 reason: DataSlowerThanNominal,
             })
         );
+        assert_eq!(
+            calculator(64_000_000, 0, 0).fd(
+                target(1_000_000, 750),
+                target(0, 750),
+                DelayCompensation::Off
+            ),
+            Err(CalculationError {
+                phase: BitPhase::Data,
+                reason: ZeroBitRate,
+            })
+        );
     }
 
     /// Overflow checks are on in tests.
@@ -1142,6 +1173,27 @@ mod tests {
                 },
             })
         );
+    }
+
+    /// No timing samples at 1 ‰, and any bit rate is accepted: nothing ends a search early. The compiler refuses a
+    /// `const` that takes too many steps (lint `long_running_const_eval`).
+    #[test]
+    fn compile_time_worst_case() {
+        const CALCULATOR: BitTimingCalculator = calculator(160_000_000, u32::MAX, 0);
+        const TARGET: BitTimingTarget = target(1_000, 1);
+        const ALONE: Result<Calculated<NominalBitTiming>, CalculationError> =
+            CALCULATOR.nominal(TARGET);
+        const BOTH: Result<FdBitTiming, CalculationError> =
+            CALCULATOR.fd(TARGET, TARGET, DelayCompensation::Off);
+        // 3 of 131 quanta: 22.9 ‰
+        let error = CalculationError {
+            phase: BitPhase::Nominal,
+            reason: CalculationErrorReason::SamplePointOutOfTolerance {
+                closest: Permille::new(22),
+            },
+        };
+        assert_eq!(ALONE, Err(error));
+        assert_eq!(BOTH, Err(error));
     }
 
     /// The registers of a set made at compile time.
