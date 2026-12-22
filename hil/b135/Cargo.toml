@@ -55,6 +55,10 @@ name = "bit_timing"
 harness = false
 
 [[test]]
+name = "relayout"
+harness = false
+
+[[test]]
 name = "receive"
 harness = false
 

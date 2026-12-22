@@ -1,6 +1,7 @@
-use crate::FdCanInstance;
-use crate::message_ram_layout::{DataFieldSize, MessageRamLayout, TxBufferIdx};
+use crate::message_ram_layout::{CLAIMS, DataFieldSize, MessageRamLayout, TxBufferIdx};
+use crate::{FdCan, FdCanInstance};
 use core::marker::PhantomData;
+use core::ops::Range;
 
 // The builder states below. Builder will go through these states step by step for consistency and
 // simplicity, though MCAN itself does not impose a particular order of various blocks.
@@ -29,6 +30,8 @@ pub struct MessageRamBuilder<S> {
     /// Instance the current layout is for, also used to issue TxBufferIdx-es. `None` once every
     /// instance has a layout.
     instance: Option<FdCanInstance>,
+    /// Whether the other instances get their layouts from this builder too.
+    all_instances: bool,
     _phantom: PhantomData<S>,
 }
 
@@ -48,7 +51,42 @@ pub(crate) const fn message_ram_builder() -> MessageRamBuilder<ElevenBitFilters>
         end: crate::pac::FDCAN_MSGRAM_LEN_WORDS as u16,
         layout: MessageRamLayout::default(),
         instance: Some(FdCanInstance::FdCan1),
+        all_instances: true,
         _phantom: PhantomData,
+    }
+}
+
+/// Builder for one layout of `instance` inside `region` (word offsets inside the message RAM).
+fn instance_builder(
+    instance: FdCanInstance,
+    region: Range<usize>,
+) -> MessageRamBuilder<RamBuilderInitialState> {
+    MessageRamBuilder {
+        pos: region.start as u16,
+        end: region.end as u16,
+        layout: MessageRamLayout::default(),
+        instance: Some(instance),
+        all_instances: false,
+        _phantom: PhantomData,
+    }
+}
+
+impl<M> FdCan<M> {
+    /// Builder for a new layout of this instance alone, while the other instances keep running (FEATURES.md R3).
+    ///
+    /// It covers the largest run of message RAM that no other instance has set a layout for. The words of this
+    /// instance's current layout count as free, and neighbouring free words are one run, whoever had them before.
+    /// The builder that comes back with the finished layout builds no further one.
+    ///
+    /// Nothing is reserved until [FdCan::set_layout]. If another instance sets a layout with some of these words
+    /// first, `set_layout` fails with [Error::LayoutOverlaps](crate::Error::LayoutOverlaps): build again then. That
+    /// includes layouts built at startup that are not set yet.
+    ///
+    /// To change the layout of a running instance, go to Config mode with `into_config_mode`, set the layout and then
+    /// the filters, which a new layout clears. Frames still in the message RAM are lost. Dedicated TX buffers belong
+    /// to a layout: use the [TxBufferIdx] values of the new one.
+    pub fn layout_builder(&self) -> MessageRamBuilder<RamBuilderInitialState> {
+        instance_builder(self.instance, CLAIMS.largest_free(self.instance))
     }
 }
 
@@ -59,6 +97,7 @@ impl<S> MessageRamBuilder<S> {
             end: self.end,
             layout: self.layout,
             instance: self.instance,
+            all_instances: self.all_instances,
             _phantom: PhantomData,
         }
     }
@@ -284,7 +323,8 @@ impl MessageRamBuilder<TriggerMemory> {
     const MAX_ELEMENTS: u8 = 64;
 
     /// Allocate zero or more trigger elements and get a MessageRamLayout.
-    /// Also get a MessageRamBuilder in initial state to build layouts for other instances, if any.
+    /// Also get a MessageRamBuilder in initial state to build layouts for other instances, if any. After a builder of
+    /// [FdCan::layout_builder] there are none.
     ///
     /// Trigger memory is only used by TTCAN, which only FDCAN1 supports (RM0468, FDCAN introduction).
     pub const fn allocate_triggers(
@@ -310,6 +350,7 @@ impl MessageRamBuilder<TriggerMemory> {
         self.layout.end_addr = self.pos;
         let layout = self.layout;
         self.instance = match instance {
+            _ if !self.all_instances => None,
             FdCanInstance::FdCan1 => Some(FdCanInstance::FdCan2),
             FdCanInstance::FdCan2 => Some(FdCanInstance::FdCan3),
             FdCanInstance::FdCan3 => None,
@@ -500,6 +541,47 @@ mod tests {
         assert!(matches!(
             b.allocate_fifo_or_queue(255),
             Err(MessageRamBuilderError::TooManyElements)
+        ));
+    }
+
+    /// A builder for one instance stays inside its region and builds one layout.
+    #[test]
+    fn instance_builder_is_confined() {
+        // 41 words, exactly what `basic_layout` needs
+        let builder = instance_builder(FdCanInstance::FdCan2, 100..141);
+        let (layout, next) = basic_layout(builder).ok().unwrap();
+        assert_eq!(layout.instance, Some(FdCanInstance::FdCan2));
+        assert_eq!(layout.region(), 100..141);
+        assert_eq!(layout.eleven_bit_filters_addr, 100);
+        assert!(matches!(
+            next.allocate_11bit_filters(0),
+            Err(MessageRamBuilderError::TooManyInstances)
+        ));
+        assert!(matches!(
+            basic_layout(instance_builder(FdCanInstance::FdCan2, 100..140)),
+            Err(MessageRamBuilderError::OutOfMemory)
+        ));
+    }
+
+    /// Trigger memory exists on FDCAN1 only, for this builder too.
+    #[test]
+    fn instance_builder_checks_triggers() {
+        let to_triggers = |instance| {
+            instance_builder(instance, 0..100)
+                .allocate_11bit_filters(0)
+                .and_then(|b| b.allocate_29bit_filters(0))
+                .and_then(|b| b.allocate_rx_fifo0_buffers(0, DataFieldSize::_8Bytes))
+                .and_then(|b| b.allocate_rx_fifo1_buffers(0, DataFieldSize::_8Bytes))
+                .map(|b| b.skip_dedicated_buffers())
+                .and_then(|b| b.allocate_tx_event_fifo_buffers(0))
+                .map(|b| b.tx_buffer_element_size(DataFieldSize::_8Bytes))
+                .and_then(|b| b.allocate_fifo_or_queue(0))
+                .and_then(|b| b.allocate_triggers(1))
+        };
+        assert!(to_triggers(FdCanInstance::FdCan1).is_ok());
+        assert!(matches!(
+            to_triggers(FdCanInstance::FdCan3),
+            Err(MessageRamBuilderError::TriggerMemoryNotSupported)
         ));
     }
 

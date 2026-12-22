@@ -25,6 +25,8 @@ All notable changes to this crate are recorded here, newest first. The format fo
 - Overwrite mode: a read paused before its acknowledge no longer empties the RX FIFO without an error. (Y5)
 - Dedicated RX buffers on H7: `set_rx_buffer_filter` stores an ID in a buffer, `receive_buffer` takes the frame. (Y2)
 - Async receive: `RxFifoReceiver` and, on H7, `RxBufferReceiver` wait for frames while the `FdCan` sends. (Y3)
+- H7: `FdCan::layout_builder` builds a new layout for one instance while others run; `release_layout` frees its words. (R3)
+- H7: `set_layout` refuses words of another instance's layout with `Error::LayoutOverlaps`. (R3)
 
 ### Changed
 

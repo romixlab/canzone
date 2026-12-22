@@ -6,6 +6,8 @@ use crate::pac::message_ram::{RxElementR0, RxElementR1, dlc_to_len};
 use crate::tx_rx::{Dlc, TxFrameHeader};
 use crate::{Error, FdCan, FdCanInstance};
 use core::ops::Range;
+#[cfg(feature = "h7")]
+use portable_atomic::{AtomicU32, Ordering};
 
 /// Message RAM layout containing location and sizes of various buffers.
 ///
@@ -173,6 +175,102 @@ impl MessageRamLayout {
             return None;
         }
         Some(self.tx_buffers_addr + idx as u16 * self.tx_buffers_data_size.element_words())
+    }
+}
+
+/// The message RAM words each instance has set a layout for (FEATURES.md R3). Every layout passes [Self::claim] before
+/// its words or its registers are written, so no two instances ever use the same word.
+#[cfg(feature = "h7")]
+pub(crate) struct Claims([AtomicU32; FdCanInstance::COUNT]);
+
+/// A claim outlives its [FdCan], as the controller does: it may go on using its words after the driver is dropped.
+#[cfg(feature = "h7")]
+pub(crate) static CLAIMS: Claims = Claims::new();
+
+#[cfg(feature = "h7")]
+impl Claims {
+    /// Every instance, in the order of `FdCanInstance as usize`.
+    const INSTANCES: [FdCanInstance; FdCanInstance::COUNT] = [
+        FdCanInstance::FdCan1,
+        FdCanInstance::FdCan2,
+        FdCanInstance::FdCan3,
+    ];
+
+    const fn new() -> Self {
+        Self([const { AtomicU32::new(0) }; FdCanInstance::COUNT])
+    }
+
+    /// The words of `instance`, empty if it has none.
+    fn get(&self, instance: FdCanInstance) -> Range<usize> {
+        // Start in the high half, end in the low one: both at most 2560.
+        let claim = self.0[instance as usize].load(Ordering::Relaxed) as usize;
+        (claim >> 16)..(claim & 0xFFFF)
+    }
+
+    /// The words of the instances other than `instance` that have any.
+    fn others(&self, instance: FdCanInstance) -> impl Iterator<Item = Range<usize>> + '_ {
+        Self::INSTANCES
+            .into_iter()
+            .filter(move |other| *other != instance)
+            .map(move |other| self.get(other))
+            .filter(|held| !held.is_empty())
+    }
+
+    /// Replaces the words of `instance` with `region`, a range inside the message RAM. If another instance has one of
+    /// them, `instance` keeps what it had.
+    pub(crate) fn claim(&self, instance: FdCanInstance, region: Range<usize>) -> Result<(), Error> {
+        // An interrupt handler may set the layout of another instance: no claim between the check and the store.
+        critical_section::with(|_| {
+            let overlaps = |held: Range<usize>| held.start < region.end && region.start < held.end;
+            if !region.is_empty() && self.others(instance).any(overlaps) {
+                return Err(Error::LayoutOverlaps);
+            }
+            let claim = ((region.start << 16) | region.end) as u32;
+            self.0[instance as usize].store(claim, Ordering::Relaxed);
+            Ok(())
+        })
+    }
+
+    /// The largest run of words that no instance other than `instance` has, the first one of equally long runs. Empty
+    /// if the others have the whole RAM.
+    pub(crate) fn largest_free(&self, instance: FdCanInstance) -> Range<usize> {
+        critical_section::with(|_| {
+            // A free run starts with the RAM or where a claim ends, and goes on to the next claim.
+            let starts = core::iter::once(0).chain(self.others(instance).map(|held| held.end));
+            let mut largest: Range<usize> = 0..0;
+            for start in starts {
+                if self.others(instance).any(|held| held.contains(&start)) {
+                    continue;
+                }
+                let end = self
+                    .others(instance)
+                    .map(|held| held.start)
+                    .filter(|claimed| *claimed >= start)
+                    .min()
+                    .unwrap_or(crate::pac::FDCAN_MSGRAM_LEN_WORDS);
+                let run = start..end;
+                if run.len() > largest.len()
+                    || (run.len() == largest.len() && run.start < largest.start)
+                {
+                    largest = run;
+                }
+            }
+            largest
+        })
+    }
+}
+
+#[cfg(feature = "h7")]
+impl FdCan<crate::ConfigMode> {
+    /// Gives this instance's message RAM back, for the layouts of other instances (FEATURES.md R3).
+    ///
+    /// The instance then has no filters, FIFOs or buffers until its next [FdCan::set_layout], and frames still in its
+    /// message RAM are lost. Free words next to each other join: [FdCan::layout_builder] offers them as one run.
+    ///
+    /// Fails like `set_layout` if an RX FIFO has a watermark, which needs elements ([FdCan::set_rx_fifo_config]). The
+    /// layout stays in place then.
+    pub fn release_layout(&mut self) -> Result<(), Error> {
+        self.set_layout(MessageRamLayout::default())
     }
 }
 
@@ -619,6 +717,196 @@ mod element_tests {
         assert_eq!(t1(None), 8 << 16);
         assert_eq!(t1(Some(0)), 1 << 23 | 8 << 16);
         assert_eq!(t1(Some(0xA5)), 0xA5 << 24 | 1 << 23 | 8 << 16);
+    }
+}
+
+#[cfg(all(test, feature = "h7"))]
+mod claim_tests {
+    use super::*;
+    use crate::FdCanInstance::{FdCan1, FdCan2, FdCan3};
+
+    const RAM: usize = crate::pac::FDCAN_MSGRAM_LEN_WORDS;
+
+    #[test]
+    fn instances_are_in_index_order() {
+        for (index, instance) in Claims::INSTANCES.into_iter().enumerate() {
+            assert_eq!(instance as usize, index);
+        }
+    }
+
+    /// Every way two regions can lie to each other, for every pair of instances.
+    #[test]
+    fn overlaps_are_refused() {
+        let held = 100..200;
+        let cases = [
+            ("the same", 100..200, false),
+            ("inside", 120..180, false),
+            ("inside, same start", 100..101, false),
+            ("inside, same end", 199..200, false),
+            ("around", 50..250, false),
+            ("around, same start", 100..250, false),
+            ("around, same end", 50..200, false),
+            ("over the start", 50..101, false),
+            ("over the end", 199..250, false),
+            ("whole RAM", 0..RAM, false),
+            ("up to the start", 50..100, true),
+            ("from the end", 200..250, true),
+            ("before", 0..50, true),
+            ("after", 300..RAM, true),
+            ("empty, at 0", 0..0, true),
+            ("empty, inside", 150..150, true),
+        ];
+        for holder in Claims::INSTANCES {
+            for instance in Claims::INSTANCES.into_iter().filter(|i| *i != holder) {
+                for (name, region, free) in cases.clone() {
+                    let claims = Claims::new();
+                    assert_eq!(claims.claim(holder, held.clone()), Ok(()));
+                    let expected = if free {
+                        Ok(())
+                    } else {
+                        Err(Error::LayoutOverlaps)
+                    };
+                    assert_eq!(claims.claim(instance, region.clone()), expected, "{name}");
+                    assert_eq!(claims.get(holder), held, "{name}");
+                    let own = if free { region } else { 0..0 };
+                    assert_eq!(claims.get(instance), own, "{name}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn both_other_instances_count() {
+        let claims = Claims::new();
+        assert_eq!(claims.claim(FdCan1, 0..100), Ok(()));
+        assert_eq!(claims.claim(FdCan3, 200..300), Ok(()));
+        for region in [99..150, 150..201, 0..RAM] {
+            assert_eq!(claims.claim(FdCan2, region), Err(Error::LayoutOverlaps));
+        }
+        assert_eq!(claims.claim(FdCan2, 100..200), Ok(()));
+    }
+
+    /// The own old words are free for the new layout, and a refused one changes nothing.
+    #[test]
+    fn a_new_claim_replaces_the_old_one() {
+        let claims = Claims::new();
+        assert_eq!(claims.claim(FdCan1, 100..200), Ok(()));
+        assert_eq!(claims.claim(FdCan2, 200..300), Ok(()));
+        for region in [100..200, 150..200, 50..200, 0..120] {
+            assert_eq!(claims.claim(FdCan1, region.clone()), Ok(()));
+            assert_eq!(claims.get(FdCan1), region);
+        }
+        assert_eq!(claims.claim(FdCan1, 0..201), Err(Error::LayoutOverlaps));
+        assert_eq!(claims.get(FdCan1), 0..120);
+        // what the smaller layout gave up
+        assert_eq!(claims.claim(FdCan3, 120..200), Ok(()));
+        // FDCAN1 cannot take its old words back
+        assert_eq!(claims.claim(FdCan1, 100..200), Err(Error::LayoutOverlaps));
+    }
+
+    #[test]
+    fn an_empty_ram_is_one_run() {
+        let claims = Claims::new();
+        assert_eq!(claims.largest_free(FdCan1), 0..RAM);
+        // the own words count as free
+        assert_eq!(claims.claim(FdCan1, 1000..1500), Ok(()));
+        assert_eq!(claims.largest_free(FdCan1), 0..RAM);
+        assert_eq!(claims.largest_free(FdCan2), 1500..RAM);
+    }
+
+    #[test]
+    fn the_largest_run_wins() {
+        for (one, three, expected) in [
+            // start, middle and end of the RAM
+            (1000..1500, 2000..RAM, 0..1000),
+            (0..100, 2000..RAM, 100..2000),
+            (0..100, 200..300, 300..RAM),
+            // in the other order
+            (2000..RAM, 0..100, 100..2000),
+            // claims without a gap
+            (0..100, 100..200, 200..RAM),
+            (100..RAM, 0..100, 0..0),
+            // equally long: the first one
+            (0..560, 1060..RAM - 500, 560..1060),
+            (RAM - 500..RAM, 500..RAM - 1000, 0..500),
+            // a full RAM
+            (0..RAM, 0..0, 0..0),
+        ] {
+            let claims = Claims::new();
+            assert_eq!(claims.claim(FdCan1, one.clone()), Ok(()));
+            assert_eq!(claims.claim(FdCan3, three.clone()), Ok(()));
+            let free = claims.largest_free(FdCan2);
+            assert_eq!(free, expected, "{one:?} {three:?}");
+            assert_eq!(claims.claim(FdCan2, free), Ok(()));
+        }
+    }
+
+    /// Words given back by neighbours are one run, in whatever order they come back.
+    #[test]
+    fn freed_regions_join() {
+        for [first, second] in [[FdCan1, FdCan2], [FdCan2, FdCan1]] {
+            let claims = Claims::new();
+            assert_eq!(claims.claim(FdCan1, 0..800), Ok(()));
+            assert_eq!(claims.claim(FdCan2, 800..1600), Ok(()));
+            assert_eq!(claims.claim(FdCan3, 1600..RAM), Ok(()));
+            assert_eq!(claims.claim(first, 0..0), Ok(()));
+            assert_eq!(claims.claim(second, 0..0), Ok(()));
+            assert_eq!(claims.largest_free(first), 0..1600);
+            assert_eq!(claims.claim(first, 0..1600), Ok(()));
+            assert_eq!(claims.largest_free(second), 0..0);
+            // FDCAN3's own words join the ones before them
+            assert_eq!(claims.claim(first, 0..0), Ok(()));
+            assert_eq!(claims.largest_free(FdCan3), 0..RAM);
+        }
+    }
+
+    /// Uses the claims of the driver, for FDCAN1 and FDCAN3: other tests set layouts only on FDCAN2.
+    #[test]
+    fn a_refused_layout_changes_nothing() {
+        let mut regs = [0u32; 0x400 / 4];
+        // SAFETY: the block covers every FDCAN register and outlives `can`.
+        let registers = unsafe { crate::pac::fdcan::Fdcan::from_ptr(regs.as_mut_ptr().cast()) };
+        let mut can = FdCan::<crate::ConfigMode> {
+            can: registers,
+            instance: FdCan3,
+            config: crate::config::FdCanConfig::default(),
+            _mode: core::marker::PhantomData,
+        };
+        let layout = MessageRamLayout {
+            instance: Some(FdCan3),
+            start_addr: 2499,
+            end_addr: 2520,
+            rx_fifo0_addr: 2499,
+            rx_fifo0_len: 1,
+            rx_fifo0_data_size: DataFieldSize::_64Bytes,
+            ..MessageRamLayout::default()
+        };
+        assert_eq!(CLAIMS.claim(FdCan1, 2400..2500), Ok(()));
+        assert_eq!(can.set_layout(layout), Err(Error::LayoutOverlaps));
+        assert_eq!(can.config.layout, MessageRamLayout::default());
+        assert_eq!(CLAIMS.get(FdCan3), 0..0);
+        assert_eq!(can.release_layout(), Ok(()));
+        assert_eq!(CLAIMS.claim(FdCan1, 0..0), Ok(()));
+        // Only an empty layout was written: no start address, no FIFO.
+        assert_eq!(registers.rxfc(0).read().0, 0);
+    }
+
+    /// The watermark of a FIFO without elements would never be reached.
+    #[test]
+    fn a_watermark_keeps_the_layout() {
+        let mut regs = [0u32; 0x400 / 4];
+        // SAFETY: the block covers every FDCAN register and outlives `can`.
+        let registers = unsafe { crate::pac::fdcan::Fdcan::from_ptr(regs.as_mut_ptr().cast()) };
+        let mut can = FdCan::<crate::ConfigMode> {
+            can: registers,
+            instance: FdCan2,
+            config: crate::config::FdCanConfig::default(),
+            _mode: core::marker::PhantomData,
+        };
+        can.config.rx_fifo0.watermark = core::num::NonZeroU8::new(1);
+        assert_eq!(can.release_layout(), Err(Error::RxFifoWatermarkOutOfRange));
+        can.config.rx_fifo0.watermark = None;
+        assert_eq!(can.release_layout(), Ok(()));
     }
 }
 

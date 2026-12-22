@@ -950,8 +950,12 @@ impl FdCan<ConfigMode> {
     /// Configures RAM layout for this instance. When the layout changes, the RAM region it owns is zeroed
     /// (ECC initialisation), so applying the same layout again keeps what was written in Config mode.
     ///
-    /// Returns [Error::WrongInstance] if the layout was built for another instance, and an error if the settings of an
-    /// RX FIFO don't fit its length in the layout ([FdCan::set_rx_fifo_config]).
+    /// The other instances may keep running: only words that none of them has set a layout for are touched, and the
+    /// words of this instance's old layout become free. [FdCan::layout_builder] builds a layout at run time.
+    ///
+    /// Returns [Error::WrongInstance] if the layout was built for another instance, [Error::LayoutOverlaps] if it
+    /// shares words with the layout of another one, and an error if the settings of an RX FIFO don't fit its length in
+    /// the layout ([FdCan::set_rx_fifo_config]). The old layout stays in place then.
     #[cfg(feature = "h7")]
     #[inline]
     pub fn set_layout(&mut self, layout: MessageRamLayout) -> Result<(), Error> {
@@ -960,6 +964,8 @@ impl FdCan<ConfigMode> {
         }
         self.config.rx_fifo0.check(layout.rx_fifo0_len)?;
         self.config.rx_fifo1.check(layout.rx_fifo1_len)?;
+        // Nothing below fails, and nothing above changes the RAM or a register.
+        crate::message_ram_layout::CLAIMS.claim(self.instance, layout.region())?;
         if layout != self.config.layout {
             // Before the elements change: a receiver that interrupts this finds no frame, one that was interrupted
             // looks again.

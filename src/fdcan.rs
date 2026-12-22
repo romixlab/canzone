@@ -128,6 +128,9 @@ pub enum Error {
     MissingInstance,
     /// A [TxBufferIdx](crate::TxBufferIdx), [TxRequest](crate::TxRequest) or message RAM layout of another CAN instance.
     WrongInstance,
+    /// The message RAM layout shares words with the layout another instance has set. Build a new one with
+    /// `FdCan::layout_builder`.
+    LayoutOverlaps,
     TxBufferIndexOutOfRange,
     /// The RX FIFO get index points outside the FIFO configured in the layout.
     RxFifoIndexOutOfRange,
