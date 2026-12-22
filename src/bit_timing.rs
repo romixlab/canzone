@@ -952,6 +952,37 @@ mod tests {
         );
     }
 
+    /// 100 MHz: prescaler 1 fits both phases within the tolerance and 2 fits them exactly, so 2 wins.
+    #[test]
+    fn fd_takes_the_closest_common_prescaler() {
+        let nominal = target(500_000, 800);
+        // (data target, tolerances, data timing)
+        let cases = [
+            // 50 clocks per bit: at most 49 quanta with prescaler 1, 2.04 % fast
+            (
+                target(2_000_000, 680),
+                (25_000, 50),
+                DataBitTiming::new(2, 16, 8, 8),
+            ),
+            // 40 clocks per bit: exact with prescaler 1 too, but sampled at 33 of 40 quanta at the latest, 82.5 %
+            (
+                target(2_500_000, 850),
+                (0, 50),
+                DataBitTiming::new(2, 16, 3, 3),
+            ),
+        ];
+        for (data, (rate_tolerance, sample_tolerance), expected) in cases {
+            let timing = calculator(100_000_000, rate_tolerance, sample_tolerance)
+                .fd(nominal, data, DelayCompensation::Off)
+                .unwrap();
+            assert_eq!(timing.data.timing, expected.unwrap());
+            assert_eq!(
+                timing.nominal.timing,
+                NominalBitTiming::new(2, 79, 20, 20).unwrap()
+            );
+        }
+    }
+
     /// 10 kbit/s from 160 MHz needs a prescaler above 41, more than the data phase has.
     #[test]
     fn fd_without_a_common_prescaler() {
