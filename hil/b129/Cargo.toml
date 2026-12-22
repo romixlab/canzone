@@ -30,10 +30,14 @@ harness = false
 name = "timestamps"
 harness = false
 
+[[test]]
+name = "stats"
+harness = false
+
 [dependencies]
 hil-common = { path = "../common" }
 hil-timestamps = { path = "../timestamps" }
-canzone = { path = "../..", features = ["g0", "embassy", "defmt"] }
+canzone = { path = "../..", features = ["g0", "embassy", "defmt", "stats"] }
 embassy-stm32 = { version = "0.6.0", features = ["defmt", "time-driver-tim2", "stm32g0b1ce", "memory-x", "unstable-pac"] }
 embassy-time = { version = "0.5.1", features = ["defmt", "defmt-timestamp-uptime", "tick-hz-32_768"] }
 cortex-m = { version = "0.7.9", features = ["critical-section-single-core"] }
@@ -44,7 +48,7 @@ defmt = "1.1.1"
 defmt-rtt = "1.3.0"
 # Never enable `disabled` here: `Counters::get` would return 0 and every "no errors" assert would pass
 # trivially (FEATURES.md Q9). src/lib.rs refuses to compile if it is enabled anywhere in the build.
-cnt = "0.4.1"
+cnt = "0.5.1"
 
 [dev-dependencies]
 # Pairs with probe-rs 0.32 (see FEATURES.md Q3). Default features bring the panic handler.

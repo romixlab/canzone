@@ -29,6 +29,7 @@ pub mod embassy;
 pub mod id;
 pub mod interrupt;
 mod message_ram_layout;
+pub mod stats;
 pub mod status;
 pub mod timestamp;
 pub mod tx_event;
@@ -49,6 +50,8 @@ pub use message_ram_layout::RxFifo;
 pub use message_ram_layout::TxBufferIdx;
 #[cfg(feature = "h7")]
 pub use message_ram_layout::{DataFieldSize, MessageRamLayout};
+#[cfg(feature = "stats")]
+pub use stats::CanEvent;
 pub use status::{
     Activity, ErrorCounters, ErrorState, LastErrorCode, ProtocolStatus, StatusReader,
 };

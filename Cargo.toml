@@ -10,6 +10,8 @@ bitfield-struct = "0.13"
 # Atomics shared with the interrupt handler. Native on Armv7-M; Armv6-M (G0) needs its `critical-section`
 # feature, like static_cell.
 portable-atomic = { version = "1.15", default-features = false }
+# Driver counters. Not renamed: its macros refer to `cnt`.
+cnt = { version = "0.5.1", optional = true }
 embassy-sync = { version = "0.8", optional = true }
 defmt = { version = "1.1", optional = true }
 # CAN FD lengths as a typed set (OneOf<CanFdLengths>) and their DLC (CanFdDlc). By git without a rev: Cargo.lock pins
@@ -28,3 +30,5 @@ rcc = ["dep:cortex-m"]
 defmt = ["dep:defmt"]
 asynchronous = ["dep:embassy-sync"]
 embassy = ["asynchronous"]
+# Frame and error counters (`FdCan::count_events`). The firmware links with `-Tcnt.x`.
+stats = ["dep:cnt"]
