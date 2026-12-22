@@ -13,6 +13,9 @@
 //! `cnt read` shows them over the debug probe, `Counters::get` reads them in the firmware. The firmware depends on the
 //! same version of `cnt` and links with `-Tcnt.x`, see its README.
 //!
+//! On Armv6-M (G0) a count takes a short critical section, so the firmware provides a `critical-section`
+//! implementation.
+//!
 //! An instance without counters costs one load and a branch per hook. Without the `stats` feature, or with the
 //! `disabled` feature of `cnt`, nothing is left.
 
@@ -209,7 +212,9 @@ mod counting {
             let stale = self.stale.fetch_and(!flags.bits(), Ordering::AcqRel);
             let stale = Interrupts::from_bits_truncate(stale);
             for (source, event) in FLAGGED {
-                counters.count_if(flags.difference(stale).intersects(source), event);
+                if flags.difference(stale).intersects(source) {
+                    add(counters, event, 1);
+                }
             }
             if flags.intersects(Interrupts::ERROR_PASSIVE.union(Interrupts::BUS_OFF)) {
                 let psr = psr();
@@ -219,7 +224,9 @@ mod counting {
                         psr.ep(),
                         stale.intersects(Interrupts::ERROR_PASSIVE),
                     );
-                    counters.count_if(entered, CanEvent::ErrorPassive);
+                    if entered {
+                        add(counters, CanEvent::ErrorPassive, 1);
+                    }
                 }
                 if flags.intersects(Interrupts::BUS_OFF) {
                     let entered = entered(
@@ -227,7 +234,9 @@ mod counting {
                         psr.bo(),
                         stale.intersects(Interrupts::BUS_OFF),
                     );
-                    counters.count_if(entered, CanEvent::BusOff);
+                    if entered {
+                        add(counters, CanEvent::BusOff, 1);
+                    }
                 }
             }
         }
@@ -237,9 +246,21 @@ mod counting {
         fn count_sent(&self, counters: &Counters<CanEvent>, transmitted: u32) {
             let sent = self.requested.fetch_and(!transmitted, Ordering::AcqRel) & transmitted;
             if sent != 0 {
-                counters.add(CanEvent::FramesSent, sent.count_ones().into());
+                add(counters, CanEvent::FramesSent, sent.count_ones().into());
             }
         }
+    }
+
+    /// Adds `n` to a counter. Every count of the driver goes through here.
+    ///
+    /// The thread and an interrupt handler may add to the same counter. Without atomic read-modify-write instructions
+    /// (Armv6-M: G0) `cnt` loads, adds and stores, so an interrupt in between would lose a count.
+    #[inline]
+    fn add(counters: &Counters<CanEvent>, event: CanEvent, n: u64) {
+        #[cfg(target_has_atomic = "32")]
+        counters.add(event, n);
+        #[cfg(not(target_has_atomic = "32"))]
+        critical_section::with(|_| counters.add(event, n));
     }
 
     /// Whether a state was entered, given that its "changed" flag is set. The flag fires on entering and on leaving, so
@@ -286,7 +307,7 @@ mod counting {
     #[inline]
     pub(crate) fn frame_received(instance: FdCanInstance) {
         if let Some(counters) = stats(instance).counters() {
-            counters.count(CanEvent::FramesReceived);
+            add(counters, CanEvent::FramesReceived, 1);
         }
     }
 

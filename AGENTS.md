@@ -117,7 +117,8 @@ unfinished features.
   from crates.io), both in the driver and in tests/HIL. Don't hand-roll counter structs or atomics.
   - Driver: declare events as a `#[derive(cnt::Count)]` enum and take a `&'static cnt::Counters<E>` per
     instance (cnt *Instance counters*), so the firmware names and places them (e.g. `fdcan1`, `fdcan3`).
-    Counting is ISR-safe and lock-free, so it is fine in `on_interrupt`. The driver's counters are
+    Counting is ISR-safe and lock-free, so it is fine in `on_interrupt`, except on Armv6-M (G0): `cnt` has no atomic
+    add there, so the driver counts through `add` in `src/stats.rs`, which takes a critical section. The driver's counters are
     in `src/stats.rs` behind the `stats` feature; cnt's `disabled` feature compiles them out too. Not plain `cnt!`: `on_interrupt` is one call site for all instances, per-instance call sites
     would reserve buffer words for instances the firmware doesn't use, and `cnt!` counters can't be read
     back on the target. Tracked as FEATURES.md E6.
