@@ -151,15 +151,23 @@ pub fn async_mode_changes(can: FdCan<ConfigMode>) {
     works(&mut loopback(can));
 }
 
-/// `reset` resets the FDCAN through the RCC. The node notices and comes back through Config mode.
-pub fn reset_during_sleep(can: FdCan<ConfigMode>, reset: impl FnOnce()) {
-    let sleeping = defmt::unwrap!(loopback(can).into_sleep());
+/// `reset` resets the FDCAN through the RCC. The node notices, still knows what it sent, and comes back through Config
+/// mode.
+pub fn reset_during_sleep(can: FdCan<ConfigMode>, reset: impl FnOnce()) -> FdCan<ConfigMode> {
+    let mut can = loopback(can);
+    let requests = send_all(&mut can);
+    let sleeping = defmt::unwrap!(can.into_sleep());
     reset();
+    for request in &requests {
+        defmt::assert_eq!(request.outcome(), Ok(Some(TxOutcome::Sent)));
+    }
     let (error, sleeping) = match sleeping.wake() {
         Ok(_) => defmt::panic!("awake without its settings"),
         Err(failed) => failed,
     };
     defmt::assert_eq!(error, Error::RegistersReset);
     let can = defmt::unwrap!(sleeping.into_config_mode());
-    works(&mut loopback(can));
+    let mut can = loopback(can);
+    works(&mut can);
+    defmt::unwrap!(can.into_config_mode())
 }

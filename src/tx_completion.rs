@@ -414,6 +414,13 @@ pub(crate) fn on_config_mode(can: Fdcan, instance: FdCanInstance) {
     tracker.wake_finished(TX_BUFFERS_ALL);
 }
 
+/// Saves the outcomes the registers show, before they may be lost with the registers. Pending requests stay pending.
+pub(crate) fn save_outcomes(can: Fdcan, instance: FdCanInstance) {
+    for idx in 0..TX_BUFFERS as u8 {
+        _ = refresh(can, TxBufferIdx { instance, idx });
+    }
+}
+
 /// Wakes the waiting tasks when a transmission completed or a cancellation finished.
 #[cfg(feature = "asynchronous")]
 pub(crate) fn on_flags(instance: FdCanInstance, flags: Interrupts) {
@@ -588,8 +595,23 @@ impl<M: Transmit> FdCan<M> {
     }
 }
 
+/// Host tests run in parallel and share the trackers.
+#[cfg(test)]
+pub(crate) mod test_lock {
+    extern crate std;
+
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+
+    /// For the tests on FDCAN1: a mode change there touches the requests of all its buffers.
+    pub(crate) fn alone() -> MutexGuard<'static, ()> {
+        static LOCK: Mutex<()> = Mutex::new(());
+        LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::test_lock::alone;
     use super::*;
     use crate::InternalLoopbackMode;
     use crate::config::FdCanConfig;
@@ -603,7 +625,7 @@ mod tests {
         unsafe { Fdcan::from_ptr(block.as_mut_ptr().cast()) }
     }
 
-    /// Host tests run in parallel and share the trackers: each uses its own buffers.
+    /// Host tests run in parallel and share the trackers: those on FDCAN1 hold [alone], the others use own buffers.
     fn buffer(instance: FdCanInstance, idx: u8) -> TxBufferIdx {
         TxBufferIdx { instance, idx }
     }
@@ -760,6 +782,7 @@ mod tests {
 
     #[test]
     fn handle_reports_its_own_frame() {
+        let _alone = alone();
         let mut block = [0; 0x400 / 4];
         let can = registers(&mut block);
         let buffer = buffer(FdCanInstance::FdCan1, 0);
@@ -788,6 +811,33 @@ mod tests {
         core_takes(can);
         core_ends(can, 0, false, false);
         assert_eq!(third.outcome_in(can), Ok(Some(TxOutcome::Dropped)));
+    }
+
+    /// The reset clears TXBTO, but the frame was sent before the sleep.
+    #[test]
+    fn a_reset_during_sleep_keeps_the_outcome() {
+        let _alone = alone();
+        let mut block = [0; 0x400 / 4];
+        let can = registers(&mut block);
+        let instance = FdCanInstance::FdCan1;
+        let sent = request(can, buffer(instance, 0)).expect("buffer is free");
+        core_takes(can);
+        assert_eq!(sent.outcome_in(can), Ok(None));
+        let pending = request(can, buffer(instance, 1)).expect("buffer is free");
+        core_takes(can);
+        core_ends(can, 0, true, false);
+
+        can.cccr().modify(|w| {
+            w.set_init(true);
+            w.set_csa(true);
+        });
+        assert!(driver(can, instance).into_sleep().is_ok());
+        assert_eq!(pending.outcome_in(can), Ok(None));
+
+        can.txbto().modify(|w| w.set_to(0, false));
+        can.txbrp().modify(|w| w.set_trp(1, false));
+        assert_eq!(sent.outcome_in(can), Ok(Some(TxOutcome::Sent)));
+        assert_eq!(pending.outcome_in(can), Ok(Some(TxOutcome::Dropped)));
     }
 
     #[test]
@@ -827,6 +877,7 @@ mod tests {
 
     #[test]
     fn cancel_hits_only_its_own_frame() {
+        let _alone = alone();
         let mut block = [0; 0x400 / 4];
         let can = registers(&mut block);
         let mut driver = driver(can, FdCanInstance::FdCan1);
@@ -855,6 +906,7 @@ mod tests {
 
     #[test]
     fn full_fifo_is_refused() {
+        let _alone = alone();
         let mut block = [0; 0x400 / 4];
         let can = registers(&mut block);
         let instance = FdCanInstance::FdCan1;
@@ -901,6 +953,7 @@ mod tests {
         /// wake-up. On the first instance, whose other tests wait for nothing.
         #[test]
         fn old_handle_leaves_the_next_wait_alone() {
+            let _alone = alone();
             let mut block = [0; 0x400 / 4];
             let can = registers(&mut block);
             can.ie()
@@ -941,6 +994,7 @@ mod tests {
         /// The buffer is requested again before the interrupt handler ran, and the new task takes the waker over.
         #[test]
         fn next_request_wakes_the_wait_before_it() {
+            let _alone = alone();
             let mut block = [0; 0x400 / 4];
             let can = registers(&mut block);
             can.ie()
