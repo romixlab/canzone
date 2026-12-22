@@ -24,19 +24,22 @@
 //!
 //! * [Corrected](RamErrorKind::Corrected): the controller got the right data and goes on. The word in the RAM stays
 //!   wrong, and a second wrong bit in it can't be corrected any more (AN5342 Rev 9, 4.1.2). Elements of FIFOs and buffers
-//!   are written again with the next frame. Filters are written only once, so give them fresh words at the next
-//!   occasion, as below.
+//!   are written again with the next frame. Filters, and dedicated TX buffers that are only requested again, are
+//!   written once, so give them fresh words at the next occasion, as below.
 //! * [Uncorrected](RamErrorKind::Uncorrected): the controller got wrong data. An M_CAN that is told so stops with
 //!   CCCR.INIT set (Bosch M_CAN user manual 3.3.1, IR.BEU), but RM0468 doesn't say that these chips do. Expect it to go
 //!   on: a frame may have been sent or received with wrong data, or a filter may decide wrongly, until the word is
 //!   written again.
 //!
 //! To recover, go to Config mode with [FdCan::into_config_mode], call [FdCan::rewrite_message_ram], set the filters
-//! again and go back to the running mode. Other instances keep running.
+//! again and go back to the running mode. Write dedicated TX buffers again with [FdCan::write_tx_buffer_pend] before
+//! the next [FdCan::tx_buffer_pend]. Other instances keep running.
 //!
 //! # Limits
 //!
 //! * An error shows up when its word is read, not when the bit flips.
+//! * The unit keeps address and data only of errors on a read (RM0468 Rev 3 p. 148). An error found while a part of a
+//!   word is written may come with the word of an earlier one. The driver itself writes only whole words.
 //! * The unit keeps the address of one error. If several happen before they are handled, the others are lost, except
 //!   that both [kinds](RamErrorKind) count in `stats`.
 //! * The option byte CPUFREQ_BOOST switches ECC off for the TCM RAMs (RM0468 Rev 3 p. 140), or for all RAMs (p. 144):
@@ -316,7 +319,7 @@ impl FdCan<ConfigMode> {
     /// the [error](Self::take_ram_error) waiting for it (FEATURES.md E5).
     ///
     /// The layout stays, the words of other instances are not touched. All filters are off afterwards: set them again.
-    /// Frames in dedicated RX buffers are lost.
+    /// Frames in dedicated RX and TX buffers are lost: write a TX buffer again before [FdCan::tx_buffer_pend].
     ///
     /// Also needed after the message RAM lost its content while the program went on, as when the D2 domain was in
     /// Standby.

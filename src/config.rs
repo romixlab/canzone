@@ -968,7 +968,8 @@ impl FdCan<ConfigMode> {
     }
 
     /// Configures RAM layout for this instance. When the layout changes, the RAM region it owns is zeroed
-    /// (ECC initialisation), so applying the same layout again keeps what was written in Config mode.
+    /// (ECC initialisation), so applying the same layout again keeps what was written in Config mode. After a change,
+    /// set the filters again, and write a dedicated TX buffer before `tx_buffer_pend`.
     ///
     /// The other instances may keep running: only words that none of them has set a layout for are touched, and the
     /// words of this instance's old layout become free. [FdCan::layout_builder] builds a layout at run time.

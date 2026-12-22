@@ -150,6 +150,8 @@ pub enum Error {
     TxQueueFull,
     /// The TX buffer still holds a pending frame.
     TxBufferPending,
+    /// The dedicated TX buffer holds no frame: none was written since the message RAM of the instance was zeroed.
+    TxBufferNotWritten,
     /// The TX buffer was requested at least twice since this [TxRequest](crate::TxRequest).
     TxRequestExpired,
     /// The wait needs an interrupt source that is not enabled.

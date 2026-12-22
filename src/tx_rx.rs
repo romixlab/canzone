@@ -165,6 +165,7 @@ impl<M: Transmit> FdCan<M> {
         tx_completion::check_free(self.can, idx)?;
         tx_buffer.fill(&tx_header, dlc);
         fill_data(tx_buffer.data, &tx_header, data);
+        self.mark_tx_buffer_written(idx);
         tx_completion::request(self.can, idx)
     }
 
@@ -179,7 +180,9 @@ impl<M: Transmit> FdCan<M> {
 
     /// Requests the transmission of a dedicated TX buffer again, with the frame it holds.
     ///
-    /// Fails with [Error::TxBufferPending] while the buffer's last request is pending.
+    /// Fails with [Error::TxBufferPending] while the buffer's last request is pending, and with
+    /// [Error::TxBufferNotWritten] if [FdCan::write_tx_buffer_pend] wrote no frame to it since the layout changed or
+    /// `rewrite_message_ram` was called.
     #[cfg(feature = "h7")]
     #[inline]
     pub fn tx_buffer_pend(&mut self, idx: TxBufferIdx) -> Result<TxRequest, Error> {
@@ -191,6 +194,8 @@ impl<M: Transmit> FdCan<M> {
             .layout
             .tx_buffer_addr(idx.idx)
             .ok_or(Error::TxBufferIndexOutOfRange)?;
+        tx_completion::check_free(self.can, idx)?;
+        self.check_tx_buffer_written(idx)?;
         tx_completion::request(self.can, idx)
     }
 
