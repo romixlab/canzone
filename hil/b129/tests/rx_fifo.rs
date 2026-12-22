@@ -7,6 +7,7 @@
 #[embedded_test::tests]
 mod tests {
     use canzone::config::FrameTransmissionConfig;
+    use canzone::pac::fdcan::Fdcan;
     use canzone::{FdCan, InternalLoopbackMode, RxFifo, RxFifoConfig};
     use hil_b129::Board;
     use hil_rx_fifo as checks;
@@ -45,6 +46,14 @@ mod tests {
         let lost_flag = checks::overwrite_keeps_the_newest(&mut can, ELEMENTS);
         // measured on the STM32G0B1 of B129A on 2026-12-22
         defmt::assert!(!lost_flag);
+    }
+
+    #[test]
+    fn overwrite_and_late_acknowledge(mut board: Board) {
+        let mut can = loopback(&mut board, checks::OVERWRITE);
+        // SAFETY: the address of FDCAN1, whose clock the driver enabled.
+        let regs = unsafe { Fdcan::from_ptr(embassy_stm32::pac::FDCAN1.as_ptr()) };
+        checks::overwrite_and_late_acknowledge(&mut can, regs, ELEMENTS);
     }
 
     #[test]
