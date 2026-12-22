@@ -99,7 +99,9 @@ name = "canzone"
 version = "0.3.0"
 dependencies = [
  "bitfield-struct",
+ "cnt",
  "cortex-m",
+ "critical-section",
  "defmt 1.1.1",
  "embassy-sync",
  "exact_units",
@@ -115,18 +117,18 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "cnt"
-version = "0.4.1"
+version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c57ebe0c01fec909b51cd496275ad386024228efbd5c25f2d0c0a7ae40863ab0"
+checksum = "f08122f90329994ec49b3d3e47109534fd9e7d6fc169e9614f34ac61f901e6fb"
 dependencies = [
  "cnt_macro",
 ]
 
 [[package]]
 name = "cnt_macro"
-version = "0.4.1"
+version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eea5da6a5ce73a385e09f92bc63fd4aeb716f8bcda0ad2883479de4f00499293"
+checksum = "97c5b66ec8f736a6f737f286ab8e166931b4c295326e43b8b0045830f61782ea"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -657,14 +659,36 @@ dependencies = [
  "embassy-stm32",
  "embassy-time",
  "embedded-test",
+ "hil-bus-errors",
  "hil-common",
+ "hil-rx-fifo",
  "hil-timestamps",
+ "hil-tx-completion",
  "portable-atomic",
+]
+
+[[package]]
+name = "hil-bus-errors"
+version = "0.1.0"
+dependencies = [
+ "canzone",
+ "defmt 1.1.1",
+ "embassy-time",
+ "hil-common",
 ]
 
 [[package]]
 name = "hil-common"
 version = "0.1.0"
+
+[[package]]
+name = "hil-rx-fifo"
+version = "0.1.0"
+dependencies = [
+ "canzone",
+ "defmt 1.1.1",
+ "embassy-time",
+]
 
 [[package]]
 name = "hil-timestamps"
@@ -674,6 +698,16 @@ dependencies = [
  "critical-section",
  "defmt 1.1.1",
  "embassy-time",
+]
+
+[[package]]
+name = "hil-tx-completion"
+version = "0.1.0"
+dependencies = [
+ "canzone",
+ "defmt 1.1.1",
+ "embassy-time",
+ "hil-common",
 ]
 
 [[package]]

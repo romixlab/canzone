@@ -8,16 +8,39 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 ### Added
 
+- STM32G4 support (feature `g4`), up to three instances. Host-tested only, not run on a G4 yet. (P3)
+- A clear compile error when no chip feature, several, or the unsupported `l5` is selected. (P5)
 - `FdCan::timestamp_counter` reads TSCV, and `TimestampExtender` extends 16-bit stamps over the counter's wrap. (S4)
 - TX events: a frame with a `marker` returns its start time through `take_tx_event` or `TxEventReader`. (X5, S3)
+- `BitTimingCalculator`: `const` bit timings from kernel clock, bit rate and sample point, with their real errors. (T3, T4)
 - `FdCan::tx_event_capacity`: how many TX events the controller holds, 0 on H7 without an event FIFO. (X5)
+- `TxRequest::outcome` and `finished().await` tell how a transmit request ended, also after its buffer was used again. (X4)
+- `transmit_async` and `write_tx_buffer_async` wait for a free place; `cancel` and async `abort` cancel one frame. (X4, X3)
+- `TxQueueTimes`: how long a marked frame waited in the TX queue, from its request to its start. (X6)
+- `stats` feature: `FdCan::count_events` counts frames, losses and bus errors per instance in `cnt` counters. (E6, Y6)
+- `count_events` no longer counts events from before the call whose flags were still set. (E6)
+- `stats` loses no counts on G0 when an interrupt handler counts too; counts take a critical section there. (E6)
+- RX FIFO watermark on H7: `RxFifoConfig::watermark` sets the fill level of `Interrupts::rx_fifo_watermark`. (Y4)
+- RX FIFO overwrite mode with `set_rx_fifo_config`: a full FIFO drops its oldest frame, reads never return a torn one. (Y5)
+- Overwrite mode: a read paused before its acknowledge no longer empties the RX FIFO without an error. (Y5)
+- Dedicated RX buffers on H7: `set_rx_buffer_filter` stores an ID in a buffer, `receive_buffer` takes the frame. (Y2)
+- Async receive: `RxFifoReceiver` and, on H7, `RxBufferReceiver` wait for frames while the `FdCan` sends. (Y3)
 
 ### Changed
 
+- **Breaking:** the firmware must provide a `critical-section` implementation, `cortex-m` has one. (Y5)
 - **Breaking:** on H7, sending a frame with a `marker` fails with `NoTxEventFifo` when the layout has no TX event FIFO. (X5)
+- **Breaking:** `transmit`, `write_tx_buffer_pend` and `tx_buffer_pend` return a `TxRequest`, which `abort_blocking` takes and answers with a `TxOutcome`. (X4)
+- **Breaking:** a dedicated TX buffer with a pending frame is refused with `Error::TxBufferPending`, not overwritten. (X1)
+- **Breaking:** `put_back` takes only the driver and cannot fail; it could store a driver under another instance. (M1)
+- On H7 layouts with dedicated buffers and a FIFO, `transmit` queues one frame at a time (erratum ES0491 2.22.2). (X2)
 
 ### Fixed
 
+- `take_enabled` fails with `ClockSourceIsDisabled` when the selected HSE or PLL is enabled but not ready. (M2)
+- Automatic bus-off recovery also starts when `take_interrupt_flags` takes Bus_Off before the interrupt handler. (E3)
+- The interrupt handler no longer clears INIT in Config mode, which lost the settings written after it. (E3)
+- `abort_blocking` waits until the cancellation has finished; it returned before. (X3)
 - The configured timestamp source is applied, and the prescaler divides by its value instead of one more. (S1, S2)
 
 ## [0.3.0] - 2026-12-22

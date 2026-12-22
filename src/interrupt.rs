@@ -7,6 +7,7 @@
 //! [FdCan::take_interrupt_flags] and the async waits still see them.
 
 use crate::fdcan::FdCan;
+use crate::pac::fdcan::Fdcan;
 use crate::pac::fdcan::regs::{Ie, Ile, Ils, Ir, Txbcie, Txbtie};
 use crate::{FdCanInstance, RxFifo};
 use portable_atomic::{AtomicBool, AtomicU32, Ordering};
@@ -335,7 +336,7 @@ pub(crate) struct State {
 }
 
 impl State {
-    const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self {
             events: AtomicU32::new(0),
             psr: AtomicU32::new(PSR_NOTHING_LATCHED),
@@ -370,12 +371,7 @@ impl State {
     }
 }
 
-#[cfg(feature = "h7")]
-const INSTANCES: usize = 3;
-#[cfg(not(feature = "h7"))]
-const INSTANCES: usize = 2;
-
-static STATES: [State; INSTANCES] = [const { State::new() }; INSTANCES];
+static STATES: [State; FdCanInstance::COUNT] = [const { State::new() }; FdCanInstance::COUNT];
 
 pub(crate) fn state(instance: FdCanInstance) -> &'static State {
     &STATES[instance as usize]
@@ -388,7 +384,8 @@ pub(crate) fn state(instance: FdCanInstance) -> &'static State {
 /// [FdCan::take_interrupt_flags] and wakes the instance's async waiter. On Bus_Off it reads PSR (keeping the
 /// reset-on-read fields for [FdCan::protocol_status]) and, if [automatic bus-off
 /// recovery](crate::config::FdCanConfig::automatic_bus_off_recovery) is on, starts the recovery by clearing
-/// CCCR.INIT (Bosch M_CAN user manual, "Bus_Off Recovery"). Flags of disabled sources are left alone.
+/// CCCR.INIT (Bosch M_CAN user manual, "Bus_Off Recovery"), except in Config mode. Flags of disabled
+/// sources are left alone.
 pub fn on_interrupt(instance: FdCanInstance, line: InterruptLine) {
     let regs = instance.regs();
     let state = state(instance);
@@ -404,29 +401,58 @@ pub fn on_interrupt(instance: FdCanInstance, line: InterruptLine) {
     regs.ir().write_value(Ir(flags));
 
     if flags & Interrupts::BUS_OFF.0 != 0 {
-        let psr = regs.psr().read();
-        state.latch_psr(psr.0);
-        if psr.bo() && state.automatic_bus_off_recovery.load(Ordering::Acquire) {
-            // INIT was set by the core on entering bus-off. Clearing it starts the recovery sequence
-            // (129 × 11 recessive bits), after which the error counters are reset.
-            regs.cccr().modify(|w| w.set_init(false));
-        }
+        bus_off_changed(regs, state);
     }
 
     state.events.fetch_or(flags, Ordering::AcqRel);
+    crate::stats::on_flags(instance, Interrupts(flags));
+    crate::tx_completion::on_flags(instance, Interrupts(flags));
+    #[cfg(feature = "asynchronous")]
+    crate::asynchronous::on_flags(instance, Interrupts(flags));
     #[cfg(feature = "asynchronous")]
     state.waker.wake();
 }
 
+/// Handles IR.BO, just cleared: starts the automatic recovery if the node is bus-off.
+fn bus_off_changed(regs: Fdcan, state: &State) {
+    let psr = regs.psr().read();
+    state.latch_psr(psr.0);
+    // CCE is set only in Config mode, where clearing INIT would end the write access to the configuration registers
+    // (RM0468 Rev 3 p. 2507). Leaving Config mode clears INIT and so starts the recovery.
+    let config_mode = regs.cccr().read().cce();
+    if psr.bo() && !config_mode && state.automatic_bus_off_recovery.load(Ordering::Acquire) {
+        // INIT was set by the core on entering bus-off. Clearing it starts the recovery sequence
+        // (129 × 11 recessive bits), after which the error counters are reset.
+        regs.cccr().modify(|w| w.set_init(false));
+    }
+}
+
 /// See [FdCan::take_interrupt_flags].
 pub(crate) fn take_flags(instance: FdCanInstance, which: Interrupts) -> Interrupts {
-    let regs = instance.regs();
+    take_flags_of(instance.regs(), state(instance), instance, which)
+}
+
+/// [take_flags] with the registers and the state of `instance`.
+pub(crate) fn take_flags_of(
+    regs: Fdcan,
+    state: &State,
+    instance: FdCanInstance,
+    which: Interrupts,
+) -> Interrupts {
     let mask = which.intersection(Interrupts::ALL).0;
     let ir = regs.ir().read().0 & mask;
     if ir != 0 {
         regs.ir().write_value(Ir(ir));
+        // The interrupt handler no longer sees these flags: it can't start the recovery or wake their waiters.
+        if ir & Interrupts::BUS_OFF.0 != 0 {
+            bus_off_changed(regs, state);
+        }
+        crate::stats::on_flags(instance, Interrupts(ir));
+        crate::tx_completion::on_flags(instance, Interrupts(ir));
+        #[cfg(feature = "asynchronous")]
+        crate::asynchronous::on_flags(instance, Interrupts(ir));
     }
-    Interrupts(ir | state(instance).take_events(mask))
+    Interrupts(ir | state.take_events(mask))
 }
 
 impl<M> FdCan<M> {
@@ -484,7 +510,7 @@ impl<M> FdCan<M> {
 
     /// Returns which of `which` were flagged since they were last taken and clears them, both in IR and in
     /// the flags latched by [on_interrupt]. Each event is reported once, whether or not the interrupt
-    /// handler saw it first.
+    /// handler saw it first. Taking [Interrupts::BUS_OFF] also starts the automatic bus-off recovery, if it is on.
     #[inline]
     pub fn take_interrupt_flags(&mut self, which: Interrupts) -> Interrupts {
         take_flags(self.instance, which)
@@ -667,6 +693,49 @@ mod tests {
         assert_eq!(
             merge_psr(PSR_NOTHING_LATCHED, PSR_NOTHING_LATCHED),
             PSR_NOTHING_LATCHED
+        );
+    }
+
+    const IR: usize = 0x50 / 4;
+    const CCCR: usize = 0x18 / 4;
+    const CCCR_INIT: u32 = 1;
+    const CCCR_CCE: u32 = 1 << 1;
+
+    /// Takes `flags` from an instance that is bus-off with CCCR = `cccr`, and returns CCCR after that.
+    fn cccr_after_taking(flags: Interrupts, automatic: bool, cccr: u32) -> u32 {
+        let mut mem = [0u32; 0x400 / 4];
+        // SAFETY: the block covers every FDCAN register and outlives `regs`.
+        let regs = unsafe { Fdcan::from_ptr(mem.as_mut_ptr().cast()) };
+        regs.ir().write_value(Ir(Interrupts::BUS_OFF.bits()));
+        regs.psr().modify(|w| w.set_bo(true));
+        regs.cccr().modify(|w| w.0 = cccr);
+        let state = State::new();
+        state
+            .automatic_bus_off_recovery
+            .store(automatic, Ordering::Relaxed);
+        let taken = take_flags_of(regs, &state, FdCanInstance::FdCan1, flags);
+        assert_eq!(taken, flags.intersection(Interrupts::BUS_OFF));
+        assert_eq!(mem[IR], Interrupts::BUS_OFF.bits());
+        mem[CCCR]
+    }
+
+    /// The handler never sees a Bus_Off flag that was taken first: taking it must start the recovery.
+    #[test]
+    fn taking_bus_off_starts_the_automatic_recovery() {
+        let taken = |flags, automatic| cccr_after_taking(flags, automatic, CCCR_INIT);
+        assert_eq!(taken(Interrupts::BUS_OFF, true), 0);
+        assert_eq!(taken(Interrupts::ALL, true), 0);
+        assert_eq!(taken(Interrupts::BUS_OFF, false), CCCR_INIT);
+        assert_eq!(taken(Interrupts::ERROR_PASSIVE, true), CCCR_INIT);
+    }
+
+    /// A Bus_Off flag from before may fire once Config mode turns the recovery on: INIT must stay set there.
+    #[test]
+    fn no_automatic_recovery_in_config_mode() {
+        let config_mode = CCCR_INIT | CCCR_CCE;
+        assert_eq!(
+            cccr_after_taking(Interrupts::BUS_OFF, true, config_mode),
+            config_mode
         );
     }
 

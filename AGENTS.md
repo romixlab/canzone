@@ -1,7 +1,7 @@
 # Working on this crate
 
 `canzone` is a stand-alone `no_std` driver for the Bosch M_CAN / ST FDCAN peripheral. Intended targets: STM32 H7,
-H5, G0, G4 and L5. Today only H7 and (partially) G0 exist.
+H5, G0, G4 and L5. Today H7, (partially) G0 and G4 (untested on hardware) exist.
 It has no external PAC or HAL dependency: registers live in `src/pac` (generated from stm32-data). Optional
 async support is built on embassy-sync. Design goals are listed in [README.md](README.md).
 
@@ -45,22 +45,30 @@ its relevance for analyzers vs. nodes, and its test coverage.
 |---|---|
 | `src/fdcan.rs` | Instances, clocks/reset, typestate modes, core check |
 | `src/config.rs` | `FdCanConfig`, bit timing, mode transitions, register application, `set_layout` |
+| `src/bit_timing.rs` | Const calculator: bit rate and sample point to nominal / data bit timing |
 | `src/message_ram_builder.rs` | Const typestate builder for the H7 message RAM layout |
 | `src/message_ram_layout.rs` | `MessageRamLayout`, element accessors, `TxBufferIdx` |
 | `src/tx_rx.rs` | Transmit / receive (RX is mostly commented-out code to port) |
 | `src/timestamp.rs`, `src/tx_event.rs` | Timestamp counter and its extension over the wrap, TX events of marked frames |
-| `src/asynchronous.rs`, `src/embassy.rs` | Interrupt handler and wakers, embassy helpers |
+| `src/tx_completion.rs`, `src/tx_queue_time.rs` | Outcome of each transmit request, async waits, cancellation; time in the TX queue |
+| `src/stats.rs` | Frame and error counters (`cnt`, `stats` feature) and their hooks in the driver |
+| `src/rx_buffer.rs` | Dedicated RX buffers (H7) |
+| `src/asynchronous.rs`, `src/embassy.rs` | Async waits, receivers and their wakers, embassy helpers |
 | `src/pac/` | Generated registers (full + lite FDCAN, trimmed RCC), message RAM bitfields, address mapping, register-map host tests |
 | `boards/` | HIL test board pinouts and hardware notes (one file per `BnnnR` board number) |
 | `tools/netlist.py` | KiCad netlist inspector used to extract board pinouts |
 | `tools/gen-pac/` | Rust generator for `src/pac` from a pinned stm32-metapac (own `Cargo.lock`, `-- --check` to verify) |
 | `hil/<board>/` | HIL test crates (embedded-test + probe-rs), own `Cargo.lock`, toolchain and `.cargo/config.toml`. Run with `cargo test` from the crate directory |
-| `hil/common/`, `hil/timestamps/` | Frame set and timestamp checks shared by the HIL crates |
+| `hil/tx_completion/` | Checks of transmit requests and queue times shared by the HIL crates |
+| `hil/common/`, `hil/timestamps/`, `hil/rx_fifo/` | Frame set, timestamp and full RX FIFO checks shared by the HIL crates |
+| `hil/bus_errors/` | Error counter and bus-off checks shared by the HIL crates |
+| `hil/bit_timing.rs` | Bit timing checks, included by the `bit_timing` test of each HIL crate |
 | `examples/h7_embassy/` | Separate crate (own `Cargo.lock`, toolchain and `.cargo/config.toml`) for STM32H725IG |
 
 ## Building
 
-Exactly one chip feature must be enabled (`h7`, `g0`; `h5`, `g4` and `l5` are not implemented yet).
+Exactly one chip feature must be enabled (`h7`, `g0`, `g4`), anything else is a `compile_error!`; `h5` and `l5` are not
+implemented yet.
 
 CI (`.github/workflows/ci.yml`) runs `just lint`, `just test` and `just mcu`, any warning fails it.
 
@@ -69,9 +77,12 @@ CI (`.github/workflows/ci.yml`) runs `just lint`, `just test` and `just mcu`, an
 cargo build --target thumbv7em-none-eabihf --features h7
 cargo build --target thumbv7em-none-eabihf --features h7,embassy
 cargo build --target thumbv7em-none-eabihf --no-default-features --features h7   # no rcc
+cargo build --target thumbv7em-none-eabihf --features g4,embassy
 cargo build --target thumbv6m-none-eabi    --features g0          # currently broken, see FEATURES.md P2
 cargo clippy --target thumbv7em-none-eabihf --features h7,embassy
-cargo test --features h7 && cargo test --features g0
+cargo test --features h7 && cargo test --features g0 && cargo test --features g4
+cargo test --features h7,stats && cargo test --features g0,stats
+cargo test --features h7,asynchronous && cargo test --features g0,asynchronous
 cargo run --manifest-path tools/gen-pac/Cargo.toml -- --check
 
 # Example (run from its directory, it pins its own target and runner)
@@ -107,8 +118,9 @@ unfinished features.
   from crates.io), both in the driver and in tests/HIL. Don't hand-roll counter structs or atomics.
   - Driver: declare events as a `#[derive(cnt::Count)]` enum and take a `&'static cnt::Counters<E>` per
     instance (cnt *Instance counters*), so the firmware names and places them (e.g. `fdcan1`, `fdcan3`).
-    Counting is ISR-safe and lock-free, so it is fine in `on_interrupt`. Users opt out with cnt's `disabled`
-    feature. Not plain `cnt!`: `on_interrupt` is one call site for all instances, per-instance call sites
+    Counting is ISR-safe and lock-free, so it is fine in `on_interrupt`, except on Armv6-M (G0): `cnt` has no atomic
+    add there, so the driver counts through `add` in `src/stats.rs`, which takes a critical section. The driver's counters are
+    in `src/stats.rs` behind the `stats` feature; cnt's `disabled` feature compiles them out too. Not plain `cnt!`: `on_interrupt` is one call site for all instances, per-instance call sites
     would reserve buffer words for instances the firmware doesn't use, and `cnt!` counters can't be read
     back on the target. Tracked as FEATURES.md E6.
   - HIL: read the counters on the target with `Counters::get` (embedded-test holds the probe, so `cnt read`

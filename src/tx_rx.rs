@@ -2,11 +2,14 @@ use crate::Id;
 use crate::fdcan::Receive;
 use crate::fdcan::Transmit;
 use crate::message_ram_layout::RxFifo;
+#[cfg(feature = "h7")]
 use crate::message_ram_layout::TxBufferIdx;
+use crate::pac::fdcan::Fdcan;
 use crate::pac::message_ram::{Esi, FrameFormat};
 use crate::pac::message_ram::{RxElementR0, RxElementR1, dlc_to_len};
-use crate::util::checked_wait;
-use crate::{Error, FdCan};
+use crate::rx_fifo_config::{always, take_element};
+use crate::tx_completion::{self, TxRequest};
+use crate::{Error, FdCan, FdCanInstance};
 use exact_units::codec::{CanFdDlc, CanFdLengths, Coded};
 use exact_units::prefix::One;
 use exact_units::units::Byte;
@@ -106,102 +109,49 @@ fn fill_data(words: &mut [u32], header: &TxFrameHeader, data: &[u8]) {
 }
 
 impl<M: Transmit> FdCan<M> {
-    // Puts a CAN frame in a transmit mailbox for transmission on the bus.
-    //
-    // Frames are transmitted to the bus based on their priority (identifier). Transmit order is
-    // preserved for frames with identical identifiers.
-    //
-    // If all transmit mailboxes are full, a higher priority frame can replace a lower-priority
-    // frame, which is returned via the closure 'pending'. If 'pending' is called; it's return value
-    // is returned via `Option<P>`, if it is not, None is returned.
-    // If there are only higher priority frames in the queue, this returns Err::WouldBlock
-    // pub fn transmit(
-    //     &mut self,
-    //     frame: TxFrameHeader,
-    //     buffer: &[u8],
-    // ) -> nb::Result<Option<()>, Infallible> {
-    //     self.transmit_preserve(frame, buffer, &mut |_, _, _| ())
-    // }
-
-    // As Transmit, but if there is a pending frame, `pending` will be called so that the frame can
-    // be preserved.
-    // pub fn transmit_preserve<PTX, P>(
-    //     &mut self,
-    //     frame: TxFrameHeader,
-    //     buffer: &[u8],
-    //     pending: &mut PTX,
-    // ) -> nb::Result<Option<P>, Infallible>
-    // where
-    //     PTX: FnMut(TxBufferIdx, TxFrameHeader, &[u32]) -> P,
-    // {
-    //     let queue_is_full = self.tx_queue_is_full();
-    //
-    //     let id = frame.into();
-    //
-    //     // If the queue is full,
-    //     // Discard the first slot with a lower priority message
-    //     let (idx, pending_frame) = if queue_is_full {
-    //         if self.is_available(Mailbox::_0, id) {
-    //             (
-    //                 Mailbox::_0,
-    //                 self.abort_pending_tx_buffer(Mailbox::_0, pending),
-    //             )
-    //         } else if self.is_available(Mailbox::_1, id) {
-    //             (
-    //                 Mailbox::_1,
-    //                 self.abort_pending_tx_buffer(Mailbox::_1, pending),
-    //             )
-    //         } else if self.is_available(Mailbox::_2, id) {
-    //             (
-    //                 Mailbox::_2,
-    //                 self.abort_pending_tx_buffer(Mailbox::_2, pending),
-    //             )
-    //         } else {
-    //             // For now we bail when there is no lower priority slot available
-    //             // Can this lead to priority inversion?
-    //             return Err(nb::Error::WouldBlock);
-    //         }
-    //     } else {
-    //         // Read the Write Pointer
-    //         let idx = can.txfqs.read().tfqpi().bits();
-    //
-    //         (Mailbox::new(idx), None)
-    //     };
-    //
-    //     self.write_tx_buffer_pend(idx, frame, buffer);
-    //
-    //     Ok(pending_frame)
-    // }
-
-    /// Returns if the tx queue is able to accept new messages without having to cancel an existing one
+    /// Whether [FdCan::transmit] would fail with [Error::TxQueueFull].
     #[inline]
     pub fn tx_queue_is_full(&self) -> bool {
-        self.can.txfqs().read().tfqf()
+        self.can.txfqs().read().tfqf() || self.mixed_fifo_is_pending()
     }
 
-    // Returns `Ok` when the mailbox is free or if it contains pending frame with a
-    // lower priority (higher ID) than the identifier `id`.
-    // #[inline]
-    // fn is_available(&self, idx: TxBufferIdx, id: IdReg) -> bool {
-    //     if self.has_pending_frame(idx) {
-    //         //read back header section
-    //         let header: TxFrameHeader = (&self.tx_msg_ram().tbsa[idx.idx()].header).into();
-    //         let old_id: IdReg = header.into();
-    //
-    //         id > old_id
-    //     } else {
-    //         true
-    //     }
-    // }
+    /// Whether a frame is pending in the FIFO of a layout that has dedicated buffers too.
+    ///
+    /// ES0491 Rev 9 section 2.22.2 (STM32H72x/73x) and ES0548 Rev 4 section 2.15.2 (STM32G0B1), "Tx FIFO messages
+    /// inverted under specific buffer usage and priority setting", all revisions: with a dedicated buffer of higher
+    /// priority in use, two consecutive FIFO frames may be sent in the wrong order. The workaround used here is to
+    /// have only one FIFO element pending at any time.
+    #[cfg(feature = "h7")]
+    fn mixed_fifo_is_pending(&self) -> bool {
+        let layout = &self.config.layout;
+        if layout.tx_buffers_len == 0 {
+            return false;
+        }
+        let elements = (0..32u32)
+            .filter(|idx| layout.tx_fifo_element_addr(*idx as u8).is_some())
+            .fold(0u32, |mask, idx| mask | 1 << idx);
+        // TXBAR first: a request moves from there to TXBRP.
+        let requested = self.can.txbar().read().0 | self.can.txbrp().read().0;
+        requested & elements != 0
+    }
 
-    /// Write dedicated TX buffer and set the corresponding "add request" bit.
+    /// The lite cores have no dedicated buffers in FIFO mode.
+    #[cfg(not(feature = "h7"))]
+    fn mixed_fifo_is_pending(&self) -> bool {
+        false
+    }
+
+    /// Writes a frame into a dedicated TX buffer and requests its transmission.
+    ///
+    /// Fails with [Error::TxBufferPending] while the buffer's last frame is pending, and leaves that frame alone. The
+    /// returned [TxRequest] tells what became of the frame.
     #[cfg(feature = "h7")]
     pub fn write_tx_buffer_pend(
         &mut self,
         idx: TxBufferIdx,
         tx_header: TxFrameHeader,
         data: &[u8],
-    ) -> Result<(), Error> {
+    ) -> Result<TxRequest, Error> {
         if idx.instance != self.instance {
             return Err(Error::WrongInstance);
         }
@@ -211,12 +161,11 @@ impl<M: Transmit> FdCan<M> {
             self.config.layout.tx_buffers_data_size.max_len(),
         )?;
         self.check_marker(&tx_header)?;
+        // The core may be reading the element of a pending frame.
+        tx_completion::check_free(self.can, idx)?;
         tx_buffer.fill(&tx_header, dlc);
         fill_data(tx_buffer.data, &tx_header, data);
-
-        // Set as ready to transmit
-        _ = self.tx_buffer_pend(idx);
-        Ok(())
+        tx_completion::request(self.can, idx)
     }
 
     /// A frame with a marker needs a TX event FIFO.
@@ -228,78 +177,21 @@ impl<M: Transmit> FdCan<M> {
         Ok(())
     }
 
-    /// Mark dedicated TX buffer as ready to transmit without modifying anything
+    /// Requests the transmission of a dedicated TX buffer again, with the frame it holds.
+    ///
+    /// Fails with [Error::TxBufferPending] while the buffer's last request is pending.
     #[cfg(feature = "h7")]
     #[inline]
-    pub fn tx_buffer_pend(&mut self, idx: TxBufferIdx) -> Result<(), Error> {
+    pub fn tx_buffer_pend(&mut self, idx: TxBufferIdx) -> Result<TxRequest, Error> {
         if idx.instance != self.instance {
             return Err(Error::WrongInstance);
         }
-        // Set as ready to transmit
-        self.can.txbar().modify(|w| w.set_ar(idx.idx(), true));
-        Ok(())
-    }
-
-    // #[inline]
-    // fn abort_pending_tx_buffer<PTX, R>(
-    //     &mut self,
-    //     idx: TxBufferIdx,
-    //     pending: PTX,
-    // ) -> Result<Option<R>, Error>
-    // where
-    //     PTX: FnOnce(TxBufferIdx, TxFrameHeader, &[u32]) -> R,
-    // {
-    //     if self.abort(idx)? {
-    //         // read back header section
-    //         let header = (&tx_ram.tbsa[idx.idx()].header).into();
-    //         let mut data = [0u32; 16];
-    //         for (byte, register) in data.iter_mut().zip(tx_ram.tbsa[idx as usize].data.iter()) {
-    //             *byte = register.read();
-    //         }
-    //         Ok(Some(pending(idx, header, &data)))
-    //     } else {
-    //         // Abort request failed because the frame was already sent (or being sent) on
-    //         // the bus. All mailboxes are now free. This can happen for small prescaler
-    //         // values (e.g. 1MBit/s bit timing with a source clock of 8MHz) or when an ISR
-    //         // has preempted the execution.
-    //         Ok(None)
-    //     }
-    // }
-
-    // TODO: abort async
-    /// Attempts to abort the sending of a frame that is pending in a mailbox.
-    ///
-    /// If there is no frame in the provided mailbox, or its transmission succeeds before it can be
-    /// aborted, this function has no effect and returns `false`.
-    ///
-    /// If there is a frame in the provided mailbox, and it is canceled successfully, this function
-    /// returns `true`.
-    ///
-    /// NOTE: Core supports multiple tx buffers abort as well.
-    #[inline]
-    pub fn abort_blocking(&mut self, idx: TxBufferIdx) -> Result<bool, Error> {
-        if idx.instance != self.instance {
-            return Err(Error::WrongInstance);
-        }
-        // Check if there is a request pending to abort
-        if self.has_pending_frame(idx) {
-            // Abort Request
-            self.can.txbcr().write(|w| w.set_cr(idx.idx(), true));
-
-            // Wait for the abort request to be finished.
-            checked_wait(
-                || self.can.txbcf().read().cf(idx.idx()),
-                self.config.timeout_iterations_long,
-            )?;
-            Ok(!self.can.txbto().read().to(idx.idx()))
-        } else {
-            Ok(false)
-        }
-    }
-
-    #[inline]
-    fn has_pending_frame(&self, idx: TxBufferIdx) -> bool {
-        self.can.txbrp().read().trp(idx.idx())
+        // A FIFO element is requested only by `transmit`, in the order of the put index.
+        self.config
+            .layout
+            .tx_buffer_addr(idx.idx)
+            .ok_or(Error::TxBufferIndexOutOfRange)?;
+        tx_completion::request(self.can, idx)
     }
 
     /// Returns `true` if no frame is pending for transmission.
@@ -312,18 +204,16 @@ impl<M: Transmit> FdCan<M> {
 impl<M: Transmit> FdCan<M> {
     /// Queues a frame in the TX FIFO (elements are sent in the order they were put) and requests transmission.
     ///
-    /// Returns the buffer index, usable with [FdCan::abort_blocking]. [Error::TxQueueFull] if every FIFO element
-    /// is pending (lite cores: 3 elements; H7: the FIFO size of the layout, [Error::NoTxFifo] without one).
+    /// The returned [TxRequest] tells what became of the frame and can cancel it. [Error::TxQueueFull] if every FIFO
+    /// element is pending (lite cores: 3 elements; H7: the FIFO size of the layout, [Error::NoTxFifo] without one).
+    /// On an H7 layout with dedicated buffers too, the FIFO takes one frame at a time: the errata ES0491 2.22.2 can
+    /// swap two pending ones.
     /// `data.len()` must be a valid CAN FD length (0..=8, 12, 16, 20, 24, 32, 48, 64) that fits the TX element.
     ///
     /// TXFQS.TFQPI is the index of the element to write next, counted from the start of the TX buffer section, so
     /// on H7 it lies behind the dedicated buffers (Bosch M_CAN user manual, "Tx FIFO"). The FIFO is used in FIFO
     /// mode (TXBC.TFQM = 0, the reset value); the queue mode isn't supported.
-    pub fn transmit(
-        &mut self,
-        tx_header: TxFrameHeader,
-        data: &[u8],
-    ) -> Result<TxBufferIdx, Error> {
+    pub fn transmit(&mut self, tx_header: TxFrameHeader, data: &[u8]) -> Result<TxRequest, Error> {
         #[cfg(feature = "h7")]
         if self.config.layout.tx_fifo_or_queue_len == 0 {
             return Err(Error::NoTxFifo);
@@ -335,30 +225,35 @@ impl<M: Transmit> FdCan<M> {
         let dlc = tx_header.dlc(data.len(), max)?;
         #[cfg(feature = "h7")]
         self.check_marker(&tx_header)?;
-        let status = self.can.txfqs().read();
-        if status.tfqf() {
+        if self.mixed_fifo_is_pending() {
             return Err(Error::TxQueueFull);
         }
-        let idx = TxBufferIdx {
-            instance: self.instance,
-            idx: status.tfqpi(),
-        };
+        let idx = tx_completion::free_fifo_element(self.can, self.instance)?;
         let mut tx_buffer = self.message_ram().tx_fifo_element(idx.idx)?;
         tx_buffer.fill(&tx_header, dlc);
         fill_data(tx_buffer.data, &tx_header, data);
-        self.can.txbar().write(|w| w.set_ar(idx.idx(), true));
-        Ok(idx)
+        tx_completion::request(self.can, idx)
     }
 
-    /// Free elements in the TX FIFO (TXFQS.TFFL).
+    /// Frames the TX FIFO takes now: its free elements (TXFQS.TFFL), at most 1 on an H7 layout with dedicated
+    /// buffers too, see [FdCan::transmit].
     #[inline]
     pub fn tx_fifo_free_level(&self) -> u8 {
-        self.can.txfqs().read().tffl()
+        let free = self.can.txfqs().read().tffl();
+        #[cfg(feature = "h7")]
+        if self.config.layout.tx_buffers_len != 0 {
+            return if self.mixed_fifo_is_pending() {
+                0
+            } else {
+                free.min(1)
+            };
+        }
+        free
     }
 
     /// Requests cancellation of every pending transmission (TXBCR = TXBRP) without waiting, and returns how many
-    /// were pending. A frame already on the bus still completes (TXBTO) or fails (TXBCF); see
-    /// [FdCan::abort_blocking] to wait for one buffer.
+    /// were pending. A frame already on the bus still completes (TXBTO) or fails (TXBCF). Each [TxRequest] tells its
+    /// outcome; see [FdCan::abort_blocking] to cancel one frame and wait.
     pub fn cancel_pending(&mut self) -> u32 {
         let pending = self.can.txbrp().read().0;
         if pending != 0 {
@@ -408,6 +303,25 @@ impl RxFrameHeader {
     }
 }
 
+/// Takes one frame out of `fifo`, reading the element at an index with `read`. `None` when the FIFO is empty. If `read`
+/// fails, the frame stays in the FIFO. See [take_element] for which frame it is, repeated reads and `finish`.
+pub(crate) fn take_fifo_frame(
+    instance: FdCanInstance,
+    can: Fdcan,
+    fifo: RxFifo,
+    read: impl FnMut(u8) -> Result<(RxElementR0, RxElementR1, u8, bool), Error>,
+    finish: impl FnMut(&dyn Fn()) -> bool,
+) -> Result<Option<(RxFrameHeader, usize)>, Error> {
+    let Some((r0, r1, copied, truncated)) = take_element(can, fifo, read, finish)? else {
+        return Ok(None);
+    };
+    crate::stats::frame_received(instance);
+    Ok(Some((
+        RxFrameHeader::from_element(r0, r1, truncated),
+        copied.into(),
+    )))
+}
+
 impl<M: Receive> FdCan<M> {
     /// Takes the oldest frame out of an RX FIFO and copies its data into `buf`.
     ///
@@ -417,23 +331,19 @@ impl<M: Receive> FdCan<M> {
     ///
     /// Reads the element at RXFxS.FxGI and acknowledges it via RXFxA.FxAI, which frees it and advances the
     /// get index (RM0468 FDCAN "Rx FIFOs", Bosch M_CAN user manual "Rx FIFOs").
+    ///
+    /// In overwrite mode, a full FIFO gives its second-oldest frame and drops the oldest one, see
+    /// [the module](crate::rx_fifo_config). If frames arrive faster than one can be read, returns
+    /// [Error::RxFifoOverwritten]; the next call may succeed.
     pub fn receive_fifo(
         &mut self,
         fifo: RxFifo,
         buf: &mut [u8],
     ) -> Result<Option<(RxFrameHeader, usize)>, Error> {
-        let status = self.can.rxfs(fifo.nr()).read();
-        if status.ffl() == 0 {
-            return Ok(None);
-        }
-        let idx = status.fgi();
-        let (r0, r1, copied, truncated) =
-            self.message_ram().read_rx_fifo_element(fifo, idx, buf)?;
-        self.can.rxfa(fifo.nr()).write(|w| w.set_fai(idx));
-        Ok(Some((
-            RxFrameHeader::from_element(r0, r1, truncated),
-            copied as usize,
-        )))
+        let (instance, can) = (self.instance, self.can);
+        let ram = self.message_ram();
+        let read = |idx| ram.read_rx_fifo_element(fifo, idx, buf);
+        take_fifo_frame(instance, can, fifo, read, always)
     }
 
     /// Number of frames waiting in an RX FIFO.
@@ -456,7 +366,56 @@ impl<M: Receive> FdCan<M> {
 #[cfg(all(test, feature = "h7"))]
 mod tests {
     use super::*;
-    use crate::{ExtendedId, StandardId};
+    use crate::config::FdCanConfig;
+    use crate::pac::fdcan::regs::Txbrp;
+    use crate::{ExtendedId, InternalLoopbackMode, StandardId};
+
+    /// Only what is refused before the message RAM is touched: it does not exist on the host.
+    #[test]
+    fn pending_frames_are_not_overwritten() {
+        let mut block = [0u32; 0x400 / 4];
+        // SAFETY: the block covers every FDCAN register and outlives `can`.
+        let registers = unsafe { Fdcan::from_ptr(block.as_mut_ptr().cast()) };
+        let instance = FdCanInstance::FdCan1;
+        let mut can = FdCan::<InternalLoopbackMode> {
+            can: registers,
+            instance,
+            config: FdCanConfig::default(),
+            _mode: core::marker::PhantomData,
+        };
+        can.config.layout.tx_fifo_or_queue_len = 3;
+        let header = TxFrameHeader::classic(Id::Standard(StandardId::MAX));
+        let buffer = |idx| TxBufferIdx { instance, idx };
+        registers.txfqs().modify(|w| {
+            w.set_tffl(2);
+            w.set_tfqpi(6);
+        });
+
+        // Elements 0..3 are a FIFO alone: one pending frame leaves two places.
+        registers.txbrp().write_value(Txbrp(1));
+        assert!(!can.tx_queue_is_full());
+        assert_eq!(can.tx_fifo_free_level(), 2);
+
+        // Buffers 0..5 and the FIFO 5..8: one FIFO frame at a time (ES0491 2.22.2).
+        can.config.layout.tx_buffers_len = 5;
+        assert!(!can.tx_queue_is_full(), "buffer 0 is no FIFO element");
+        assert_eq!(can.tx_fifo_free_level(), 1);
+        registers.txbrp().write_value(Txbrp(1 << 4 | 1 << 5));
+        assert!(can.tx_queue_is_full());
+        assert_eq!(can.tx_fifo_free_level(), 0);
+        assert_eq!(can.transmit(header, &[]), Err(Error::TxQueueFull));
+
+        assert_eq!(
+            can.write_tx_buffer_pend(buffer(4), header, &[]),
+            Err(Error::TxBufferPending)
+        );
+        assert_eq!(can.tx_buffer_pend(buffer(4)), Err(Error::TxBufferPending));
+        assert_eq!(
+            can.tx_buffer_pend(buffer(5)),
+            Err(Error::TxBufferIndexOutOfRange)
+        );
+        assert_eq!(registers.txbar().read().0, 0);
+    }
 
     #[test]
     fn rx_header_standard_id() {

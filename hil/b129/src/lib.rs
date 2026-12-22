@@ -138,3 +138,12 @@ pub fn pattern(n: usize, len: usize) -> [u8; 64] {
     }
     data
 }
+
+/// Runs `fut` to completion like [hil_common::block_on_woken] and gives up after `timeout`.
+pub fn block_on_woken<F: core::future::Future>(
+    timeout: embassy_time::Duration,
+    fut: F,
+) -> Option<F::Output> {
+    let deadline = embassy_time::Instant::now() + timeout;
+    hil_common::block_on_woken(|| embassy_time::Instant::now() >= deadline, fut)
+}

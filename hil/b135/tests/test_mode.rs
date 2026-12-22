@@ -6,7 +6,7 @@
 #[cfg(test)]
 #[embedded_test::tests]
 mod tests {
-    use canzone::{Activity, DataFieldSize, TxPinControl};
+    use canzone::{Activity, DataFieldSize, TxOutcome, TxPinControl};
     use embassy_time::{Duration, block_for};
     use hil_b135::{Board, IDS, classic, fdcan1_config, layout};
 
@@ -34,7 +34,7 @@ mod tests {
             "RX dominant: bus busy or transceiver not powered"
         );
 
-        defmt::unwrap!(can.write_tx_buffer_pend(tx, classic(IDS[1]), &[0x55; 8]));
+        let frame = defmt::unwrap!(can.write_tx_buffer_pend(tx, classic(IDS[1]), &[0x55; 8]));
         block_for(Duration::from_millis(5));
         let status = can.protocol_status();
         let counters = can.error_counters();
@@ -44,6 +44,6 @@ mod tests {
         defmt::assert_eq!((counters.transmit, counters.error_logging), (0, 0));
         defmt::assert!(!can.is_idle());
         defmt::assert!(can.rx_pin());
-        defmt::unwrap!(can.abort_blocking(tx));
+        defmt::assert_eq!(can.abort_blocking(&frame), Ok(TxOutcome::NotSent));
     }
 }

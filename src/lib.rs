@@ -1,5 +1,19 @@
 #![no_std]
 
+#[cfg(not(any(feature = "h7", feature = "g0", feature = "g4", feature = "l5")))]
+compile_error!("canzone needs the chip family: enable one of the features `h7`, `g0` or `g4`");
+#[cfg(any(
+    all(feature = "h7", any(feature = "g0", feature = "g4", feature = "l5")),
+    all(feature = "g0", any(feature = "g4", feature = "l5")),
+    all(feature = "g4", feature = "l5"),
+))]
+compile_error!(
+    "canzone supports one chip family per build: enable only one of `h7`, `g0`, `g4` and `l5`"
+);
+#[cfg(feature = "l5")]
+compile_error!("canzone does not support STM32L5 yet (FEATURES.md P4): use `h7`, `g0` or `g4`");
+
+pub mod bit_timing;
 pub mod config;
 #[cfg(feature = "h7")]
 pub mod message_ram_builder;
@@ -16,11 +30,25 @@ pub mod embassy;
 pub mod id;
 pub mod interrupt;
 mod message_ram_layout;
+#[cfg(feature = "h7")]
+pub mod rx_buffer;
+pub mod rx_fifo_config;
+pub mod stats;
 pub mod status;
 pub mod timestamp;
+pub mod tx_completion;
 pub mod tx_event;
+pub mod tx_queue_time;
 pub mod tx_rx;
 
+#[cfg(all(feature = "asynchronous", feature = "h7"))]
+pub use asynchronous::RxBufferReceiver;
+#[cfg(feature = "asynchronous")]
+pub use asynchronous::RxFifoReceiver;
+pub use bit_timing::{
+    BitRate, BitTimingCalculator, BitTimingTarget, BitTimingTolerance, DelayCompensation,
+    FdBitTiming,
+};
 pub use config::{BitTimingError, DataBitTiming, NominalBitTiming, TransceiverDelayCompensation};
 pub use fdcan::{
     BusMonitoringMode, ConfigMode, Error, ExternalLoopbackMode, FdCan, FdCanInstance,
@@ -36,11 +64,16 @@ pub use message_ram_layout::RxFifo;
 pub use message_ram_layout::TxBufferIdx;
 #[cfg(feature = "h7")]
 pub use message_ram_layout::{DataFieldSize, MessageRamLayout};
+pub use rx_fifo_config::{RxFifoConfig, RxFifoMode};
+#[cfg(feature = "stats")]
+pub use stats::CanEvent;
 pub use status::{
     Activity, ErrorCounters, ErrorState, LastErrorCode, ProtocolStatus, StatusReader,
 };
 pub use timestamp::TimestampExtender;
+pub use tx_completion::{TxOutcome, TxRequest};
 pub use tx_event::{TxEvent, TxEventReader};
+pub use tx_queue_time::TxQueueTimes;
 pub use tx_rx::{RxFrameHeader, TxFrameHeader};
 
 #[cfg(feature = "rcc")]
