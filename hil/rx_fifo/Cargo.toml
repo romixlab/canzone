@@ -1,0 +1,12 @@
+[package]
+name = "hil-rx-fifo"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Full RX FIFO checks shared by the HIL crates of every board (FEATURES.md Y4, Y5)"
+
+[dependencies]
+# the board's crate selects the chip
+canzone = { path = "../..", default-features = false, features = ["defmt"] }
+defmt = "1.1.1"
+embassy-time = "0.5.1"

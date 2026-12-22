@@ -55,7 +55,7 @@ its relevance for analyzers vs. nodes, and its test coverage.
 | `tools/netlist.py` | KiCad netlist inspector used to extract board pinouts |
 | `tools/gen-pac/` | Rust generator for `src/pac` from a pinned stm32-metapac (own `Cargo.lock`, `-- --check` to verify) |
 | `hil/<board>/` | HIL test crates (embedded-test + probe-rs), own `Cargo.lock`, toolchain and `.cargo/config.toml`. Run with `cargo test` from the crate directory |
-| `hil/common/`, `hil/timestamps/` | Frame set and timestamp checks shared by the HIL crates |
+| `hil/common/`, `hil/timestamps/`, `hil/rx_fifo/` | Frame set, timestamp and full RX FIFO checks shared by the HIL crates |
 | `examples/h7_embassy/` | Separate crate (own `Cargo.lock`, toolchain and `.cargo/config.toml`) for STM32H725IG |
 
 ## Building

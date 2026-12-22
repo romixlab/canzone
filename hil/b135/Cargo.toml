@@ -38,8 +38,13 @@ harness = false
 name = "timestamps"
 harness = false
 
+[[test]]
+name = "rx_fifo"
+harness = false
+
 [dependencies]
 hil-common = { path = "../common" }
+hil-rx-fifo = { path = "../rx_fifo" }
 hil-timestamps = { path = "../timestamps" }
 canzone = { path = "../..", features = ["h7", "embassy", "defmt"] }
 # TIM3 is the timestamp counter of the FDCAN
