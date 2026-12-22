@@ -94,10 +94,7 @@ pub fn cancelled_frames_are_not_sent(can: FdCan<ConfigMode>) {
     can.cancel_pending();
     let sleeping = defmt::unwrap!(can.into_sleep());
     // The first frame was on the bus, the last one was not.
-    defmt::assert_eq!(
-        requests[FRAMES - 1].outcome(),
-        Ok(Some(TxOutcome::NotSent))
-    );
+    defmt::assert_eq!(requests[FRAMES - 1].outcome(), Ok(Some(TxOutcome::NotSent)));
     for request in &requests {
         defmt::assert!(matches!(request.outcome(), Ok(Some(_))));
     }
@@ -129,10 +126,7 @@ pub fn config_mode_drops_pending_frames(can: FdCan<ConfigMode>) {
     let mut can = loopback(can);
     let requests = send_all(&mut can);
     let can = defmt::unwrap!(run(can.into_config_mode_async(after(TIMEOUT))));
-    defmt::assert_eq!(
-        requests[FRAMES - 1].outcome(),
-        Ok(Some(TxOutcome::Dropped))
-    );
+    defmt::assert_eq!(requests[FRAMES - 1].outcome(), Ok(Some(TxOutcome::Dropped)));
     works(&mut loopback(can));
 }
 

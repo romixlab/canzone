@@ -24,10 +24,8 @@ mod tests {
         fifo0: u8,
         fifo1: u8,
         size: DataFieldSize,
-    ) -> Result<
-        (MessageRamLayout, MessageRamBuilder<RamBuilderInitialState>),
-        MessageRamBuilderError,
-    > {
+    ) -> Result<(MessageRamLayout, MessageRamBuilder<RamBuilderInitialState>), MessageRamBuilderError>
+    {
         builder
             .allocate_11bit_filters(4)
             .and_then(|b| b.allocate_29bit_filters(0))
@@ -95,8 +93,7 @@ mod tests {
             } else {
                 (4, DataFieldSize::_8Bytes)
             };
-            let (layout, _) =
-                defmt::unwrap!(build(config.layout_builder(), fifo0, 0, size).ok());
+            let (layout, _) = defmt::unwrap!(build(config.layout_builder(), fifo0, 0, size).ok());
             defmt::unwrap!(config.set_layout(layout));
             can2 = defmt::unwrap!(config.into_internal_loopback());
             defmt::assert!(!can1.is_idle(), "FDCAN1 was done before the new layout");

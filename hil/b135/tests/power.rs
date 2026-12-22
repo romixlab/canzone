@@ -135,10 +135,7 @@ mod tests {
         board
             .instances
             .put_back(defmt::unwrap!(can.into_powered_down()));
-        defmt::assert_eq!(
-            board.instances.set_clock_divider(ClockDivider::_2),
-            Ok(())
-        );
+        defmt::assert_eq!(board.instances.set_clock_divider(ClockDivider::_2), Ok(()));
     }
 
     /// The steps of the [canzone::power] documentation. The TX pin as an output makes the bus dominant in place of
