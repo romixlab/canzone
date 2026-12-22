@@ -6,6 +6,8 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-23
+
 ### Added
 
 - STM32G4 support (feature `g4`), up to three instances. Host-tested only, not run on a G4 yet. (P3)
