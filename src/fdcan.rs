@@ -131,6 +131,12 @@ pub enum Error {
     TxBufferIndexOutOfRange,
     /// The RX FIFO get index points outside the FIFO configured in the layout.
     RxFifoIndexOutOfRange,
+    /// The watermark of an RX FIFO is above the number of elements the layout gives it: it would never be reached.
+    RxFifoWatermarkOutOfRange,
+    /// An RX FIFO in overwrite mode needs at least 2 elements, see [crate::rx_fifo_config].
+    RxFifoTooShortToOverwrite,
+    /// Overwrite mode: frames arrived faster than one could be read. Nothing was taken out of the FIFO, read again.
+    RxFifoOverwritten,
     WrongDataSize,
     /// The TX FIFO / queue has no free element (lite cores: 3 elements).
     TxQueueFull,

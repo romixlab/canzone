@@ -16,6 +16,7 @@ pub mod embassy;
 pub mod id;
 pub mod interrupt;
 mod message_ram_layout;
+pub mod rx_fifo_config;
 pub mod status;
 pub mod timestamp;
 pub mod tx_event;
@@ -36,6 +37,7 @@ pub use message_ram_layout::RxFifo;
 pub use message_ram_layout::TxBufferIdx;
 #[cfg(feature = "h7")]
 pub use message_ram_layout::{DataFieldSize, MessageRamLayout};
+pub use rx_fifo_config::{RxFifoConfig, RxFifoMode};
 pub use status::{
     Activity, ErrorCounters, ErrorState, LastErrorCode, ProtocolStatus, StatusReader,
 };
