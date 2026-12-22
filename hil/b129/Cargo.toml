@@ -38,6 +38,10 @@ harness = false
 name = "rx_fifo"
 harness = false
 
+[[test]]
+name = "bit_timing"
+harness = false
+
 [dependencies]
 hil-common = { path = "../common" }
 hil-rx-fifo = { path = "../rx_fifo" }

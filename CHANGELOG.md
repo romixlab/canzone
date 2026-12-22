@@ -12,6 +12,7 @@ All notable changes to this crate are recorded here, newest first. The format fo
 - A clear compile error when no chip feature, several, or the unsupported `l5` is selected. (P5)
 - `FdCan::timestamp_counter` reads TSCV, and `TimestampExtender` extends 16-bit stamps over the counter's wrap. (S4)
 - TX events: a frame with a `marker` returns its start time through `take_tx_event` or `TxEventReader`. (X5, S3)
+- `BitTimingCalculator`: `const` bit timings from kernel clock, bit rate and sample point, with their real errors. (T3, T4)
 - `FdCan::tx_event_capacity`: how many TX events the controller holds, 0 on H7 without an event FIFO. (X5)
 - `stats` feature: `FdCan::count_events` counts frames, losses and bus errors per instance in `cnt` counters. (E6, Y6)
 - RX FIFO watermark on H7: `RxFifoConfig::watermark` sets the fill level of `Interrupts::rx_fifo_watermark`. (Y4)
