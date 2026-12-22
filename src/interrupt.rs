@@ -384,7 +384,8 @@ pub(crate) fn state(instance: FdCanInstance) -> &'static State {
 /// [FdCan::take_interrupt_flags] and wakes the instance's async waiter. On Bus_Off it reads PSR (keeping the
 /// reset-on-read fields for [FdCan::protocol_status]) and, if [automatic bus-off
 /// recovery](crate::config::FdCanConfig::automatic_bus_off_recovery) is on, starts the recovery by clearing
-/// CCCR.INIT (Bosch M_CAN user manual, "Bus_Off Recovery"). Flags of disabled sources are left alone.
+/// CCCR.INIT (Bosch M_CAN user manual, "Bus_Off Recovery"), except in Config mode. Flags of disabled
+/// sources are left alone.
 pub fn on_interrupt(instance: FdCanInstance, line: InterruptLine) {
     let regs = instance.regs();
     let state = state(instance);
@@ -416,7 +417,10 @@ pub fn on_interrupt(instance: FdCanInstance, line: InterruptLine) {
 fn bus_off_changed(regs: Fdcan, state: &State) {
     let psr = regs.psr().read();
     state.latch_psr(psr.0);
-    if psr.bo() && state.automatic_bus_off_recovery.load(Ordering::Acquire) {
+    // CCE is set only in Config mode, where clearing INIT would end the write access to the configuration registers
+    // (RM0468 Rev 3 p. 2507). Leaving Config mode clears INIT and so starts the recovery.
+    let config_mode = regs.cccr().read().cce();
+    if psr.bo() && !config_mode && state.automatic_bus_off_recovery.load(Ordering::Acquire) {
         // INIT was set by the core on entering bus-off. Clearing it starts the recovery sequence
         // (129 × 11 recessive bits), after which the error counters are reset.
         regs.cccr().modify(|w| w.set_init(false));
@@ -695,6 +699,7 @@ mod tests {
     const IR: usize = 0x50 / 4;
     const CCCR: usize = 0x18 / 4;
     const CCCR_INIT: u32 = 1;
+    const CCCR_CCE: u32 = 1 << 1;
 
     /// Takes `flags` from an instance that is bus-off with CCCR = `cccr`, and returns CCCR after that.
     fn cccr_after_taking(flags: Interrupts, automatic: bool, cccr: u32) -> u32 {
@@ -722,6 +727,16 @@ mod tests {
         assert_eq!(taken(Interrupts::ALL, true), 0);
         assert_eq!(taken(Interrupts::BUS_OFF, false), CCCR_INIT);
         assert_eq!(taken(Interrupts::ERROR_PASSIVE, true), CCCR_INIT);
+    }
+
+    /// A Bus_Off flag from before may fire once Config mode turns the recovery on: INIT must stay set there.
+    #[test]
+    fn no_automatic_recovery_in_config_mode() {
+        let config_mode = CCCR_INIT | CCCR_CCE;
+        assert_eq!(
+            cccr_after_taking(Interrupts::BUS_OFF, true, config_mode),
+            config_mode
+        );
     }
 
     #[test]

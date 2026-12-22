@@ -216,6 +216,28 @@ mod tests {
         defmt::assert!(poll_until(timeout, || !can.is_bus_off()), "no recovery");
     }
 
+    /// Turning the automatic recovery on in Config mode fires the old Bus_Off flag. The handler must not leave Config
+    /// mode then: the settings written after that would be lost (E3).
+    #[test]
+    fn bus_off_recovery_waits_for_config_mode(mut board: Board) {
+        let (mut can, tx) = setup(&mut board, |c| c.set_interrupts(Interrupts::NONE));
+        request(&mut can, tx);
+        let timeout = Duration::from_millis(50);
+        defmt::assert!(poll_until(timeout, || can.is_bus_off()));
+        let mut can = defmt::unwrap!(can.into_config_mode().map_err(|(e, _)| e));
+        // SAFETY: the handlers only touch atomics and the instance's own registers.
+        unsafe {
+            NVIC::unmask(Interrupt::FDCAN1_IT0);
+            NVIC::unmask(Interrupt::FDCAN1_IT1);
+        }
+        can.set_automatic_bus_off_recovery(true);
+        let cccr = embassy_stm32::pac::FDCAN1.cccr();
+        embassy_time::block_for(Duration::from_millis(1));
+        defmt::assert!(cccr.read().init() && cccr.read().cce(), "left Config mode");
+        let can = defmt::unwrap!(can.into_internal_loopback().map_err(|(e, _)| e));
+        defmt::assert!(poll_until(timeout, || !can.is_bus_off()), "no recovery");
+    }
+
     /// Automatic recovery from the interrupt handler, observed with the async waits (E3, I1, I3).
     #[test]
     fn bus_off_automatic_recovery(mut board: Board) {
