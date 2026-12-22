@@ -165,7 +165,7 @@ pub struct FdCanInstances {
     fdcan1: Option<FdCan<PoweredDownMode>>,
     // TODO: make second/third channel optional to conserve memory?
     fdcan2: Option<FdCan<PoweredDownMode>>,
-    #[cfg(feature = "h7")]
+    #[cfg(any(feature = "h7", feature = "g4"))]
     fdcan3: Option<FdCan<PoweredDownMode>>,
 
     #[cfg(feature = "rcc")]
@@ -173,21 +173,31 @@ pub struct FdCanInstances {
 }
 
 /// FDCAN instance number as an enum
+///
+/// The `g4` feature covers all of STM32G4 and always has three instances, but not every part does (chip metadata in
+/// stm32-data): G431 and G441 have only FDCAN1, G471, G491 and G4A1 have FDCAN1 and FDCAN2, G473, G474, G483 and G484
+/// have all three. Don't take an instance the part lacks.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum FdCanInstance {
     FdCan1,
     FdCan2,
-    #[cfg(feature = "h7")]
+    #[cfg(any(feature = "h7", feature = "g4"))]
     FdCan3,
 }
 
 impl FdCanInstance {
+    /// Instances of the chip family, for state kept per instance (`instance as usize` is below it).
+    #[cfg(any(feature = "h7", feature = "g4"))]
+    pub(crate) const COUNT: usize = 3;
+    #[cfg(not(any(feature = "h7", feature = "g4")))]
+    pub(crate) const COUNT: usize = 2;
+
     pub(crate) fn regs(self) -> pac::fdcan::Fdcan {
         let addr = match self {
             FdCanInstance::FdCan1 => FDCAN1_REGISTER_BLOCK_ADDR,
             FdCanInstance::FdCan2 => FDCAN2_REGISTER_BLOCK_ADDR,
-            #[cfg(feature = "h7")]
+            #[cfg(any(feature = "h7", feature = "g4"))]
             FdCanInstance::FdCan3 => pac::FDCAN3_REGISTER_BLOCK_ADDR,
         };
         // SAFETY: the register block of this instance.
@@ -218,7 +228,7 @@ impl FdCanInstances {
 
         let fdcan1_regs = FdCanInstance::FdCan1.regs();
         let fdcan2_regs = FdCanInstance::FdCan2.regs();
-        #[cfg(feature = "h7")]
+        #[cfg(any(feature = "h7", feature = "g4"))]
         let fdcan3_regs = FdCanInstance::FdCan3.regs();
 
         #[cfg(feature = "h7")]
@@ -241,7 +251,7 @@ impl FdCanInstances {
             config: FdCanConfig::default(),
             _mode: PhantomData,
         };
-        #[cfg(feature = "h7")]
+        #[cfg(any(feature = "h7", feature = "g4"))]
         let fdcan3 = FdCan {
             can: fdcan3_regs,
             instance: FdCanInstance::FdCan3,
@@ -250,7 +260,7 @@ impl FdCanInstances {
         };
         s.fdcan1 = Some(fdcan1);
         s.fdcan2 = Some(fdcan2);
-        #[cfg(feature = "h7")]
+        #[cfg(any(feature = "h7", feature = "g4"))]
         {
             s.fdcan3 = Some(fdcan3);
         }
@@ -267,7 +277,7 @@ impl FdCanInstances {
         Self {
             fdcan1: None,
             fdcan2: None,
-            #[cfg(feature = "h7")]
+            #[cfg(any(feature = "h7", feature = "g4"))]
             fdcan3: None,
             #[cfg(feature = "rcc")]
             rcc: unsafe { pac::rcc::Rcc::from_ptr(RCC_REGISTER_BLOCK_ADDR) },
@@ -295,7 +305,7 @@ impl FdCanInstances {
         match instance {
             FdCanInstance::FdCan1 => self.fdcan1.take().ok_or(Error::PeripheralTaken),
             FdCanInstance::FdCan2 => self.fdcan2.take().ok_or(Error::PeripheralTaken),
-            #[cfg(feature = "h7")]
+            #[cfg(any(feature = "h7", feature = "g4"))]
             FdCanInstance::FdCan3 => self.fdcan3.take().ok_or(Error::PeripheralTaken),
         }
     }
@@ -331,7 +341,7 @@ impl FdCanInstances {
                 }
                 self.fdcan2 = Some(fdcan);
             }
-            #[cfg(feature = "h7")]
+            #[cfg(any(feature = "h7", feature = "g4"))]
             FdCanInstance::FdCan3 => {
                 if self.fdcan3.is_some() {
                     return Err(Error::WrongInstance);
@@ -344,7 +354,7 @@ impl FdCanInstances {
 
     #[cfg(feature = "rcc")]
     fn all_present(&self) -> bool {
-        #[cfg(feature = "h7")]
+        #[cfg(any(feature = "h7", feature = "g4"))]
         let all = self.fdcan1.is_some() && self.fdcan2.is_some() && self.fdcan3.is_some();
         #[cfg(feature = "g0")]
         let all = self.fdcan1.is_some() && self.fdcan2.is_some();
@@ -378,8 +388,9 @@ impl FdCanInstances {
         Ok(())
     }
 
-    /// Whether the oscillator / PLL output selected as FDCAN kernel clock is enabled (RM0444 RCC_CCIPR2).
-    #[cfg(all(feature = "rcc", feature = "g0"))]
+    /// Whether the oscillator / PLL output selected as FDCAN kernel clock is enabled (RM0444 RCC_CCIPR2,
+    /// RM0440 RCC_CCIPR). The two code the same sources differently, the generated `Fdcansel` covers that.
+    #[cfg(all(feature = "rcc", any(feature = "g0", feature = "g4")))]
     fn kernel_clock_running(&self) -> bool {
         use crate::pac::rcc::vals::Fdcansel;
         match pac::rcc_fdcan::kernel_clock(self.rcc) {
@@ -595,5 +606,58 @@ impl FdCan<TestMode> {
 impl<M> defmt::Format for FdCan<M> {
     fn format(&self, f: defmt::Formatter) {
         defmt::write!(f, "FdCan<{}>", self.instance)
+    }
+}
+
+#[cfg(all(test, feature = "rcc", any(feature = "g0", feature = "g4")))]
+mod tests {
+    use super::*;
+
+    /// Runs the clock check against a fake RCC block with the given (byte offset, value) registers.
+    fn clock_running(registers: &[(usize, u32)]) -> bool {
+        let mut mem = [0u32; 0x100 / 4];
+        for (offset, value) in registers {
+            mem[offset / 4] = *value;
+        }
+        let mut instances = FdCanInstances::empty();
+        // SAFETY: the buffer is aligned, longer than the registers read and outlives `instances`' use of it.
+        instances.rcc = unsafe { pac::rcc::Rcc::from_ptr(mem.as_mut_ptr() as *mut ()) };
+        instances.kernel_clock_running()
+    }
+
+    const CR: usize = 0x00;
+    const HSEON: u32 = 1 << 16;
+    const PLLCFGR: usize = 0x0C;
+
+    /// RM0444 RCC_CCIPR2.FDCANSEL: 0 PCLK, 1 PLLQ, 2 HSE. RCC_PLLCFGR.PLLQEN is bit 24.
+    #[cfg(feature = "g0")]
+    #[test]
+    fn kernel_clock_check() {
+        const CCIPR2: usize = 0x58;
+        const PLLQEN: u32 = 1 << 24;
+        // The reset value selects PCLK, which always runs.
+        assert!(clock_running(&[]));
+        assert!(!clock_running(&[(CCIPR2, 1 << 8), (CR, HSEON)]));
+        assert!(clock_running(&[(CCIPR2, 1 << 8), (PLLCFGR, PLLQEN)]));
+        assert!(!clock_running(&[(CCIPR2, 2 << 8), (PLLCFGR, PLLQEN)]));
+        assert!(clock_running(&[(CCIPR2, 2 << 8), (CR, HSEON)]));
+        let reserved = [(CCIPR2, 3 << 8), (CR, HSEON), (PLLCFGR, PLLQEN)];
+        assert!(!clock_running(&reserved));
+    }
+
+    /// RM0440 Rev 9 p. 323, RCC_CCIPR.FDCANSEL: 0 HSE, 1 PLLQ, 2 PCLK. RCC_PLLCFGR.PLLQEN is bit 20.
+    #[cfg(feature = "g4")]
+    #[test]
+    fn kernel_clock_check() {
+        const CCIPR: usize = 0x88;
+        const PLLQEN: u32 = 1 << 20;
+        // The reset value selects HSE, which is off after reset.
+        assert!(!clock_running(&[]));
+        assert!(clock_running(&[(CR, HSEON)]));
+        assert!(!clock_running(&[(CCIPR, 1 << 24), (CR, HSEON)]));
+        assert!(clock_running(&[(CCIPR, 1 << 24), (PLLCFGR, PLLQEN)]));
+        assert!(clock_running(&[(CCIPR, 2 << 24)]));
+        let reserved = [(CCIPR, 3 << 24), (CR, HSEON), (PLLCFGR, PLLQEN)];
+        assert!(!clock_running(&reserved));
     }
 }
