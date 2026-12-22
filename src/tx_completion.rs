@@ -257,7 +257,8 @@ const SETTLE_READS: u32 = 256;
 /// The state after `state` (`Requested` or `Pending`) by what the registers show.
 ///
 /// A new request resets TXBTO and TXBCF some clock cycles after the TXBAR write. Until they were seen clear, set
-/// bits of a `Requested` one can be those of the request before it.
+/// bits of a `Requested` one can be those of the request before it. It stays `Requested` while the core has not looked
+/// at it, a `Pending` one never goes back.
 fn settle(state: State, mut read: impl FnMut() -> Seen) -> State {
     let mut own_bits = state == State::Pending;
     let mut last = Seen::default();
@@ -266,14 +267,14 @@ fn settle(state: State, mut read: impl FnMut() -> Seen) -> State {
         if last.pending {
             return State::Pending;
         }
+        if state == State::Requested && last.waiting {
+            return State::Requested;
+        }
         match last.outcome() {
             Some(outcome) if own_bits => return State::Finished(outcome),
             Some(_) => {}
             None => own_bits = true,
         }
-    }
-    if last.waiting {
-        return State::Requested;
     }
     // Bits that stayed set all the time: the frame ended before the first read, with the outcome of the one before.
     State::Finished(last.outcome().unwrap_or(TxOutcome::Dropped))
@@ -350,7 +351,11 @@ pub(crate) fn request(can: Fdcan, buffer: TxBufferIdx) -> Result<TxRequest, Erro
     slot.store(next.0, Ordering::Release);
     crate::stats::after_tx_request(buffer.instance, mask);
     // Until the request shows in TXBRP, the bits of the one before it are in the way.
-    refresh(can, buffer)?;
+    for _ in 0..SETTLE_READS {
+        if refresh(can, buffer)?.state() != State::Requested {
+            break;
+        }
+    }
     Ok(TxRequest {
         buffer,
         generation: next.generation(),
@@ -696,6 +701,7 @@ mod tests {
             ..SENT
         };
         assert_eq!(settle_on(Requested, &[waiting]), Requested);
+        assert_eq!(settle_on(Requested, &[waiting, PENDING]), Requested);
     }
 
     #[test]
@@ -716,6 +722,17 @@ mod tests {
             Finished(TxOutcome::SentDespiteCancellation)
         );
         assert_eq!(settle_on(Pending, &[NOTHING]), Finished(TxOutcome::Dropped));
+        // Bus-off stops the core (INIT), but the request is over.
+        let stopped = Seen {
+            waiting: true,
+            ..NOTHING
+        };
+        assert_eq!(settle_on(Pending, &[stopped]), Finished(TxOutcome::Dropped));
+        // The bits may follow TXBRP a little later.
+        assert_eq!(
+            settle_on(Pending, &[stopped, CANCELLED]),
+            Finished(TxOutcome::NotSent)
+        );
     }
 
     #[test]
