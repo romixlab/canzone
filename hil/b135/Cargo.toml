@@ -59,6 +59,7 @@ name = "receive"
 harness = false
 
 [dependencies]
+hil-bus-errors = { path = "../bus_errors" }
 hil-common = { path = "../common" }
 hil-rx-fifo = { path = "../rx_fifo" }
 hil-timestamps = { path = "../timestamps" }

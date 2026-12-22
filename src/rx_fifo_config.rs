@@ -38,7 +38,8 @@
 //! That is a classic frame without data: 44 bits and 3 bits of intermission. If all of them were sent at 8 Mbit/s,
 //! 47 bits would take 5.8 µs, 94 cycles of a CPU at 16 MHz. A real frame takes longer, because arbitration and the end
 //! of the frame use the nominal bit rate: at least 29 bits, 29 µs at 1 Mbit/s. The critical section holds two reads and
-//! a write of FDCAN registers and a few compares, not the copy.
+//! a write of FDCAN registers and a few compares, not the copy. One of the compares is whether Config mode reset the
+//! FIFO during the copy: then nothing is acknowledged and the FIFO is looked at again.
 //!
 //! What a critical section doesn't mask, like a debugger that halts the core, can still pause it. The driver therefore
 //! compares the fill level after the acknowledge with the one it expects, and returns
@@ -51,6 +52,7 @@
 //! measured yet). A FIFO fills up before it overwrites, which sets [rx_fifo_full](crate::Interrupts::rx_fifo_full):
 //! after that, frames may be missing. To know which, number them in their data.
 
+use core::cell::Cell;
 #[cfg(feature = "h7")]
 use core::num::NonZeroU8;
 
@@ -187,15 +189,21 @@ fn mode_and_elements(can: Fdcan, fifo: RxFifo) -> (bool, u8) {
 ///
 /// In overwrite mode `read` runs again, with another index, when the controller may have written the element meanwhile.
 /// What the earlier call returned, an error included, is dropped then. An error of the last `read` is returned and
-/// leaves the frame in the FIFO. See [the module](crate::rx_fifo_config) for the critical section.
+/// leaves the frame in the FIFO.
+///
+/// `finish` gets the acknowledge as a function. It calls it and returns true, or returns false to have the FIFO looked
+/// at again because it was reset meanwhile. With the whole [FdCan] borrowed that cannot happen: pass [always].
+/// In overwrite mode it runs in the critical section of the last look at the FIFO, see
+/// [the module](crate::rx_fifo_config), so it must be short.
 pub(crate) fn take_element<T>(
     can: Fdcan,
     fifo: RxFifo,
     mut read: impl FnMut(u8) -> Result<T, Error>,
+    mut finish: impl FnMut(&dyn Fn()) -> bool,
 ) -> Result<Option<T>, Error> {
     let status = can.rxfs(fifo.nr());
-    let (overwrite, elements) = mode_and_elements(can, fifo);
     for _ in 0..READ_ATTEMPTS_MAX {
+        let (overwrite, elements) = mode_and_elements(can, fifo);
         let before = status.read();
         if before.ffl() == 0 {
             return Ok(None);
@@ -208,29 +216,41 @@ pub(crate) fn take_element<T>(
             _ => 0,
         };
         let element = read(index);
-        if !overwrite {
-            let element = element?;
-            // Moves the get index behind `index` (RM0468 Rev 3 p. 2590, RXFnA).
-            can.rxfa(fifo.nr()).write(|w| w.set_fai(index));
-            return Ok(Some(element));
-        }
-        let intact = critical_section::with(|_| {
-            // The controller writes only the oldest element, and only while the FIFO is full. The get index moves by
-            // one with every overwrite, so `index` is behind the oldest element only as long as it has not moved.
-            let after = status.read();
-            if after.ff() && !(skip_oldest && after.fgi() == oldest) {
-                return Ok(false);
-            }
-            if element.is_ok() {
-                acknowledge_overwritable(can, fifo, index, after)?;
-            }
-            Ok(true)
-        })?;
-        if intact {
+        let finished = if overwrite {
+            critical_section::with(|_| {
+                // The controller writes only the oldest element, and only while the FIFO is full. The get index moves
+                // by one with every overwrite, so `index` is behind the oldest element only as long as it has not
+                // moved.
+                let after = status.read();
+                if after.ff() && !(skip_oldest && after.fgi() == oldest) {
+                    return Ok(false);
+                }
+                let acknowledged = Cell::new(Ok(()));
+                let finished = finish(&|| {
+                    if element.is_ok() {
+                        acknowledged.set(acknowledge_overwritable(can, fifo, index, after));
+                    }
+                });
+                acknowledged.into_inner().map(|()| finished)
+            })?
+        } else {
+            finish(&|| {
+                if element.is_ok() {
+                    acknowledge(can, fifo, index);
+                }
+            })
+        };
+        if finished {
             return element.map(Some);
         }
     }
     Err(Error::RxFifoOverwritten)
+}
+
+/// Moves the get index behind `index` (RM0468 Rev 3 p. 2590, RXFnA).
+#[inline]
+fn acknowledge(can: Fdcan, fifo: RxFifo, index: u8) {
+    can.rxfa(fifo.nr()).write(|w| w.set_fai(index));
 }
 
 /// Overwrite mode: acknowledges `index`, the second-oldest element if the FIFO was full in `before`, else the oldest.
@@ -244,14 +264,19 @@ fn acknowledge_overwritable(
     index: u8,
     before: Rxfs,
 ) -> Result<(), Error> {
-    // Moves the get index behind `index` (RM0468 Rev 3 p. 2590, RXFnA).
-    can.rxfa(fifo.nr()).write(|w| w.set_fai(index));
+    acknowledge(can, fifo, index);
     let removed = if before.ff() { 2 } else { 1 };
     // Frames that arrive after the acknowledge only add to the level.
     if can.rxfs(fifo.nr()).read().ffl() < before.ffl().saturating_sub(removed) {
         return Err(Error::RxFifoOverwritten);
     }
     Ok(())
+}
+
+/// The `finish` of a take that Config mode cannot interrupt.
+pub(crate) fn always(acknowledge: &dyn Fn()) -> bool {
+    acknowledge();
+    true
 }
 
 #[cfg(test)]
@@ -261,6 +286,15 @@ mod tests {
     use super::*;
     use crate::FdCanInstance;
     use std::vec::Vec;
+
+    /// A take with the whole driver borrowed.
+    fn take_element<T>(
+        can: Fdcan,
+        fifo: RxFifo,
+        read: impl FnMut(u8) -> Result<T, Error>,
+    ) -> Result<Option<T>, Error> {
+        super::take_element(can, fifo, read, always)
+    }
 
     /// Byte offsets of RXFnS and RXFnA, FIFO 0 first.
     #[cfg(feature = "h7")]
@@ -497,6 +531,82 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Runs one take in overwrite mode from a full FIFO with get index 0. `finish` also gets the driver's registers.
+    fn overwrite_with_finish(
+        mut read: impl FnMut(Fdcan, u8),
+        mut finish: impl FnMut(Fdcan, &dyn Fn()) -> bool,
+    ) -> (Vec<u8>, Result<Option<u8>, Error>, u32) {
+        let mut registers = Registers::new();
+        let can = fifos(&mut registers, RxFifoMode::Overwrite);
+        set_status(can, RxFifo::Fifo0, ELEMENTS, 0);
+        let mut reads = Vec::new();
+        let read = |index| {
+            read(can, index);
+            reads.push(index);
+            Ok(index)
+        };
+        let finish = |acknowledge: &dyn Fn()| finish(can, acknowledge);
+        let taken = super::take_element(can, RxFifo::Fifo0, read, finish);
+        (reads, taken, acknowledged(can, RxFifo::Fifo0))
+    }
+
+    /// A reset that leaves the indices as before: the copy is dropped, and only the next one is acknowledged.
+    #[test]
+    fn overwrite_reads_again_after_a_reset() {
+        let mut calls = 0;
+        let (reads, taken, acknowledged) = overwrite_with_finish(
+            |_, _| (),
+            |can, acknowledge| {
+                calls += 1;
+                if calls == 1 {
+                    // the FIFO starts again with one frame
+                    set_status(can, RxFifo::Fifo0, 1, 0);
+                    return false;
+                }
+                assert_eq!(can.rxfa(0).read().0, UNTOUCHED);
+                acknowledge();
+                true
+            },
+        );
+        assert_eq!(calls, 2);
+        assert_eq!(reads, [1, 0]);
+        assert_eq!(taken, Ok(Some(0)));
+        assert_eq!(acknowledged, 0);
+    }
+
+    /// `finish` is not asked about a copy that the controller may have overwritten, so it cannot acknowledge it.
+    #[test]
+    fn overwritten_copy_does_not_reach_finish() {
+        let mut calls = 0;
+        let (reads, taken, acknowledged) = overwrite_with_finish(
+            |can, _| set_status(can, RxFifo::Fifo0, ELEMENTS, 1),
+            |_, acknowledge| {
+                calls += 1;
+                always(acknowledge)
+            },
+        );
+        assert_eq!(calls, 1);
+        assert_eq!(reads, [1, 2]);
+        assert_eq!(taken, Ok(Some(2)));
+        assert_eq!(acknowledged, 2);
+    }
+
+    /// The level read back after the acknowledge decides, although `finish` returns true.
+    #[test]
+    fn frames_dropped_in_finish_are_an_error() {
+        let (reads, taken, acknowledged) = overwrite_with_finish(
+            |_, _| (),
+            |can, acknowledge| {
+                // what 2 late frames leave: get index = put index
+                set_status(can, RxFifo::Fifo0, 0, 2);
+                always(acknowledge)
+            },
+        );
+        assert_eq!(reads, [1]);
+        assert_eq!(taken, Err(Error::RxFifoOverwritten));
+        assert_eq!(acknowledged, 1);
     }
 
     /// A torn header may ask for a longer buffer: only the error of an intact element counts.

@@ -32,10 +32,12 @@ All notable changes to this crate are recorded here, newest first. The format fo
 - **Breaking:** on H7, sending a frame with a `marker` fails with `NoTxEventFifo` when the layout has no TX event FIFO. (X5)
 - **Breaking:** `transmit`, `write_tx_buffer_pend` and `tx_buffer_pend` return a `TxRequest`, which `abort_blocking` takes and answers with a `TxOutcome`. (X4)
 - **Breaking:** a dedicated TX buffer with a pending frame is refused with `Error::TxBufferPending`, not overwritten. (X1)
+- **Breaking:** `put_back` takes only the driver and cannot fail; it could store a driver under another instance. (M1)
 - On H7 layouts with dedicated buffers and a FIFO, `transmit` queues one frame at a time (erratum ES0491 2.22.2). (X2)
 
 ### Fixed
 
+- `take_enabled` fails with `ClockSourceIsDisabled` when the selected HSE or PLL is enabled but not ready. (M2)
 - Automatic bus-off recovery also starts when `take_interrupt_flags` takes Bus_Off before the interrupt handler. (E3)
 - The interrupt handler no longer clears INIT in Config mode, which lost the settings written after it. (E3)
 - `abort_blocking` waits until the cancellation has finished; it returned before. (X3)

@@ -21,14 +21,20 @@ pub const CHIPS: &[Chip] = &[
         chip: "stm32h725ig",
         // 10 KiB shared by all instances (RM0468, FDCAN message RAM).
         msgram_len_words: 2560,
-        rcc_extra: &[("cr", &["hseon"]), ("pllcfgr", &["divqen"])],
+        rcc_extra: &[
+            ("cr", &["hseon", "hserdy", "pllrdy"]),
+            ("pllcfgr", &["divqen"]),
+        ],
     },
     Chip {
         feature: "g0",
         chip: "stm32g0b1ce",
         // TODO(R4): metapac shows two 0x350-byte blocks (424 words in total), check against RM0444.
         msgram_len_words: 512,
-        rcc_extra: &[("cr", &["hseon"]), ("pllcfgr", &["pllqen"])],
+        rcc_extra: &[
+            ("cr", &["hseon", "hserdy", "pllrdy"]),
+            ("pllcfgr", &["pllqen"]),
+        ],
     },
     Chip {
         feature: "g4",
@@ -37,7 +43,10 @@ pub const CHIPS: &[Chip] = &[
         chip: "stm32g474re",
         // Three blocks of 212 words, one per instance (RM0440, FDCAN message RAM).
         msgram_len_words: 636,
-        rcc_extra: &[("cr", &["hseon"]), ("pllcfgr", &["pllqen"])],
+        rcc_extra: &[
+            ("cr", &["hseon", "hserdy", "pllrdy"]),
+            ("pllcfgr", &["pllqen"]),
+        ],
     },
 ];
 

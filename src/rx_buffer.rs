@@ -21,6 +21,7 @@ use crate::pac::message_ram::{
     ExtendedFilterElementF0, ExtendedFilterElementF1, RxElementR0, RxElementR1,
     StandardFilterConfiguration, StandardFilterElement,
 };
+use crate::rx_fifo_config::always;
 use crate::{Error, ExtendedId, FdCan, FdCanInstance, Id, RxFrameHeader, StandardId};
 
 /// Element that stores frames with exactly `id` in `buffer`: SFEC = 111, SFID2\[10:9\] = 00 for an RX buffer (01 to 11
@@ -73,20 +74,32 @@ fn buffer_bit(buffer: u8, count: u8) -> Result<u64, Error> {
 }
 
 /// Takes the frame out of `buffer`, one of `count`, reading its element with `read`. `None` without a new frame. If
-/// `read` fails, the frame stays in the buffer.
+/// `read` fails, the frame stays in the buffer. `finish` as in [take_element](crate::rx_fifo_config::take_element).
 pub(crate) fn take_frame(
     instance: FdCanInstance,
     can: Fdcan,
     buffer: u8,
     count: u8,
-    read: impl FnOnce() -> Result<(RxElementR0, RxElementR1, u8, bool), Error>,
+    mut read: impl FnMut() -> Result<(RxElementR0, RxElementR1, u8, bool), Error>,
+    mut finish: impl FnMut(&dyn Fn()) -> bool,
 ) -> Result<Option<(RxFrameHeader, usize)>, Error> {
     let bit = buffer_bit(buffer, count)?;
-    if new_data(can) & bit == 0 {
-        return Ok(None);
-    }
-    let (r0, r1, copied, truncated) = read()?;
-    clear_new_data(can, bit);
+    let element = loop {
+        if new_data(can) & bit == 0 {
+            return Ok(None);
+        }
+        let element = read();
+        let finished = finish(&|| {
+            if element.is_ok() {
+                clear_new_data(can, bit);
+            }
+        });
+        // Runs again only if the layout changed during the read.
+        if finished {
+            break element;
+        }
+    };
+    let (r0, r1, copied, truncated) = element?;
     crate::stats::frame_received(instance);
     Ok(Some((
         RxFrameHeader::from_element(r0, r1, truncated),
@@ -127,9 +140,8 @@ impl<M: Receive> FdCan<M> {
         let (instance, can) = (self.instance, self.can);
         let count = self.config.layout.rx_buffers_len;
         let ram = self.message_ram();
-        take_frame(instance, can, buffer, count, || {
-            ram.read_rx_buffer_element(buffer, buf)
-        })
+        let read = || ram.read_rx_buffer_element(buffer, buf);
+        take_frame(instance, can, buffer, count, read, always)
     }
 
     /// Drops the frame in a dedicated RX buffer without reading it, which frees the buffer. Does nothing if it holds
@@ -259,7 +271,7 @@ mod tests {
             regs[NDAT2] = u32::MAX;
             let can = registers(&mut regs);
             let instance = FdCanInstance::FdCan2;
-            let frame = take_frame(instance, can, buffer, 40, || Ok(element()));
+            let frame = take_frame(instance, can, buffer, 40, || Ok(element()), always);
             let (header, copied) = frame.unwrap().unwrap();
             assert_eq!(header.id, Id::Standard(id(0x125)));
             assert_eq!(copied, 8);
@@ -272,9 +284,8 @@ mod tests {
         let mut regs = [0; 0x400 / 4];
         regs[NDAT1] = 0b11;
         let can = registers(&mut regs);
-        let result = take_frame(FdCanInstance::FdCan2, can, 1, 40, || {
-            Err(Error::BufferTooSmall)
-        });
+        let read = || Err(Error::BufferTooSmall);
+        let result = take_frame(FdCanInstance::FdCan2, can, 1, 40, read, always);
         assert!(matches!(result, Err(Error::BufferTooSmall)));
         assert_eq!([regs[NDAT1], regs[NDAT2]], [0b11, 0]);
     }
@@ -313,7 +324,13 @@ mod tests {
         let mut can = fdcan::<ConfigMode>(&mut regs, MessageRamLayout::default());
         assert_eq!(can.set_layout(MessageRamLayout::default()), Ok(()));
         assert_eq!(new_data(can.can), 0);
+        #[cfg(feature = "asynchronous")]
+        let mut finish =
+            crate::asynchronous::unless_reset(crate::asynchronous::resets(can.instance));
         assert_eq!(can.set_layout(layout()), Ok(()));
+        // Receivers learn of it.
+        #[cfg(feature = "asynchronous")]
+        assert!(!finish(&|| panic!("acknowledged after a reset")));
         assert_eq!(new_data(can.can), u64::MAX);
     }
 }

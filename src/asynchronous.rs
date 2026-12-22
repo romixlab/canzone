@@ -17,6 +17,10 @@
 //! **Cancel-safe.** A frame leaves the hardware in the same poll that returns it. Dropping a waiting future, e.g. in
 //! `select`, loses no frame.
 //!
+//! **Config mode.** Code of higher priority may enter Config mode or apply another layout while a receiver copies a
+//! frame. The receiver notices, drops the copy and looks again, so it returns no frame that was reset half-way. `buf`
+//! may hold parts of the dropped one.
+//!
 //! **Two waiters.** Each FIFO, and all dedicated buffers of an instance together, have one waker. The three sources of
 //! an instance don't disturb each other, in one task or in several. Two receivers of the *same* source do: the task
 //! that waited last replaces the waker of the other, which is **not woken any more** and waits until something else
@@ -35,7 +39,9 @@ use crate::tx_rx::take_fifo_frame;
 use crate::{Error, RxFrameHeader};
 use core::future::poll_fn;
 use core::task::Poll;
+use embassy_sync::blocking_mutex::raw::{CriticalSectionRawMutex, RawMutex};
 use embassy_sync::waitqueue::AtomicWaker;
+use portable_atomic::{AtomicU32, Ordering};
 
 /// The tasks waiting for received frames of one instance.
 struct RxWakers {
@@ -82,17 +88,67 @@ pub(crate) fn on_flags(instance: FdCanInstance, flags: Interrupts) {
     rx_wakers(instance).wake(flags);
 }
 
+/// How often the received frames of each instance were reset, see [on_reset].
+static RESETS: [AtomicU32; FdCanInstance::COUNT] =
+    [const { AtomicU32::new(0) }; FdCanInstance::COUNT];
+
+/// Tells the receivers of `instance` that Config mode resets the RX FIFOs (CCCR.CCE, RM0468 Rev 3 p. 2508), or that the
+/// elements move in the message RAM. Call it before that happens.
+pub(crate) fn on_reset(instance: FdCanInstance) {
+    resets(instance).fetch_add(1, Ordering::AcqRel);
+}
+
+pub(crate) fn resets(instance: FdCanInstance) -> &'static AtomicU32 {
+    &RESETS[instance as usize]
+}
+
+/// The `finish` of [take_fifo_frame] for a take that starts now: acknowledges the frame unless `resets` moved since the
+/// element was looked up.
+pub(crate) fn unless_reset(resets: &AtomicU32) -> impl FnMut(&dyn Fn()) -> bool {
+    let mut seen = resets.load(Ordering::Acquire);
+    move |acknowledge: &dyn Fn()| {
+        // No reset between the check and the acknowledge: that would free a frame nobody has read.
+        CriticalSectionRawMutex::new().lock(|| {
+            let now = resets.load(Ordering::Acquire);
+            let unchanged = now == seen;
+            seen = now;
+            if unchanged {
+                acknowledge();
+            }
+            unchanged
+        })
+    }
+}
+
 /// Waits until `take` returns a frame or an error, trying again each time `waker` is woken.
-async fn receive_with<T>(
+async fn receive_with<T, E>(
     waker: &AtomicWaker,
-    mut take: impl FnMut() -> Result<Option<T>, Error>,
-) -> Result<T, Error> {
+    mut take: impl FnMut() -> Result<Option<T>, E>,
+) -> Result<T, E> {
     poll_fn(|cx| {
         // Before the check: a frame that arrives after it finds the waker.
         waker.register(cx.waker());
         take().transpose().map_or(Poll::Pending, Poll::Ready)
     })
     .await
+}
+
+/// Runs `take` for the lowest buffer in `pending`, bit n for buffer n. `None` if it is 0. The number of the buffer comes
+/// with the frame and with an error.
+#[cfg(feature = "h7")]
+fn take_lowest<T>(
+    pending: u64,
+    take: impl FnOnce(u8) -> Result<Option<T>, Error>,
+) -> Result<Option<(u8, T)>, (Error, u8)> {
+    if pending == 0 {
+        return Ok(None);
+    }
+    // At most 63.
+    let buffer = pending.trailing_zeros() as u8;
+    match take(buffer) {
+        Ok(frame) => Ok(frame.map(|frame| (buffer, frame))),
+        Err(e) => Err((e, buffer)),
+    }
 }
 
 /// Receives the frames of one RX FIFO, independently of the [FdCan] that sends.
@@ -121,9 +177,9 @@ impl RxFifoReceiver {
     /// Like [FdCan::receive_fifo], with the same errors: takes a frame, `None` if there is none.
     pub fn try_receive(&mut self, buf: &mut [u8]) -> Result<Option<(RxFrameHeader, usize)>, Error> {
         let (instance, fifo) = (self.instance, self.fifo);
-        take_fifo_frame(instance, instance.regs(), fifo, |idx| {
-            read_rx_fifo_element(instance, fifo, idx, buf)
-        })
+        let read = |idx| read_rx_fifo_element(instance, fifo, idx, buf);
+        let finish = unless_reset(resets(instance));
+        take_fifo_frame(instance, instance.regs(), fifo, read, finish)
     }
 }
 
@@ -162,10 +218,13 @@ impl RxBufferReceiver {
     ///
     /// If several hold one, the lowest number goes first. The core keeps no order between buffers; the timestamps in
     /// the headers do.
+    ///
+    /// An error comes with the number of the buffer it is about. After [Error::BufferTooSmall] the frame is still
+    /// there: take it with a longer `buf`, or drop it with [FdCan::discard_buffer], or the next call fails too.
     pub async fn receive_any(
         &mut self,
         buf: &mut [u8],
-    ) -> Result<(u8, RxFrameHeader, usize), Error> {
+    ) -> Result<(u8, RxFrameHeader, usize), (Error, u8)> {
         let waker = &rx_wakers(self.instance).buffers;
         receive_with(waker, || self.try_receive_any(buf)).await
     }
@@ -177,24 +236,21 @@ impl RxBufferReceiver {
         buf: &mut [u8],
     ) -> Result<Option<(RxFrameHeader, usize)>, Error> {
         let (instance, count) = (self.instance, self.count);
-        crate::rx_buffer::take_frame(instance, instance.regs(), buffer, count, || {
-            crate::message_ram_layout::read_rx_buffer_element(instance, count, buffer, buf)
-        })
+        let read =
+            || crate::message_ram_layout::read_rx_buffer_element(instance, count, buffer, buf);
+        let finish = unless_reset(resets(instance));
+        crate::rx_buffer::take_frame(instance, instance.regs(), buffer, count, read, finish)
     }
 
-    /// Takes the frame in the lowest-numbered buffer that holds one, `None` if all are empty.
+    /// Takes the frame in the lowest-numbered buffer that holds one, `None` if all are empty. Errors as for
+    /// [Self::receive_any].
     pub fn try_receive_any(
         &mut self,
         buf: &mut [u8],
-    ) -> Result<Option<(u8, RxFrameHeader, usize)>, Error> {
+    ) -> Result<Option<(u8, RxFrameHeader, usize)>, (Error, u8)> {
         let pending = crate::rx_buffer::new_data(self.instance.regs());
-        if pending == 0 {
-            return Ok(None);
-        }
-        // At most 63.
-        let buffer = pending.trailing_zeros() as u8;
-        let frame = self.try_receive(buffer, buf)?;
-        Ok(frame.map(|(header, copied)| (buffer, header, copied)))
+        let frame = take_lowest(pending, |buffer| self.try_receive(buffer, buf))?;
+        Ok(frame.map(|(buffer, (header, copied))| (buffer, header, copied)))
     }
 }
 
@@ -270,10 +326,13 @@ mod tests {
     extern crate std;
 
     use super::*;
+    use crate::pac::fdcan::Fdcan;
+    use crate::pac::fdcan::regs::{Rxfa, Rxfs};
+    use crate::pac::message_ram::{RxElementR0, RxElementR1};
     use core::cell::Cell;
     use core::future::Future;
     use core::pin::{Pin, pin};
-    use core::sync::atomic::{AtomicUsize, Ordering};
+    use core::sync::atomic::AtomicUsize;
     use core::task::{Context, Waker};
     use std::sync::Arc;
     use std::task::Wake;
@@ -337,6 +396,19 @@ mod tests {
         assert_eq!((fifo.woken(), buffers.woken()), (1, 1));
     }
 
+    #[cfg(feature = "h7")]
+    #[test]
+    fn errors_name_their_buffer() {
+        let none = take_lowest(0, |_| Err::<Option<u8>, _>(Error::Timeout));
+        assert_eq!(none, Ok(None));
+        for (pending, lowest) in [(1, 0), (1 << 63 | 1 << 33, 33), (1 << 63, 63)] {
+            let frame = take_lowest(pending, |buffer| Ok(Some(buffer)));
+            assert_eq!(frame, Ok(Some((lowest, lowest))));
+            let error = take_lowest(pending, |_| Err::<Option<u8>, _>(Error::BufferTooSmall));
+            assert_eq!(error, Err((Error::BufferTooSmall, lowest)));
+        }
+    }
+
     /// `on_flags` reaches the wakers of the instance it is called for, and no other's.
     #[test]
     fn flags_reach_only_their_instance() {
@@ -370,7 +442,7 @@ mod tests {
     fn a_waiting_frame_is_returned_at_once() {
         let wakers = RxWakers::new();
         let (_, waker) = Task::new();
-        let future = pin!(receive_with(&wakers.fifos[0], || Ok(Some(7))));
+        let future = pin!(receive_with(&wakers.fifos[0], || Ok::<_, Error>(Some(7))));
         assert_eq!(poll(future, &waker), Poll::Ready(Ok(7)));
     }
 
@@ -398,7 +470,7 @@ mod tests {
                 frame.set(Some(7));
                 wakers.wake(FIFO0);
             }
-            Ok(seen)
+            Ok::<_, Error>(seen)
         }));
         assert_eq!(poll(future.as_mut(), &waker), Poll::Pending);
         assert_eq!(task.woken(), 1);
@@ -410,14 +482,111 @@ mod tests {
         let wakers = RxWakers::new();
         let (_, waker) = Task::new();
         let frame = Cell::new(None);
+        let take = || Ok::<_, Error>(frame.take());
         {
-            let future = pin!(receive_with(&wakers.fifos[0], || Ok(frame.take())));
+            let future = pin!(receive_with(&wakers.fifos[0], take));
             assert_eq!(poll(future, &waker), Poll::Pending);
             frame.set(Some(7));
             wakers.wake(FIFO0);
         }
-        let future = pin!(receive_with(&wakers.fifos[0], || Ok(frame.take())));
+        let future = pin!(receive_with(&wakers.fifos[0], take));
         assert_eq!(poll(future, &waker), Poll::Ready(Ok(7)));
+    }
+
+    type Block = [u32; 0x400 / 4];
+
+    fn registers(block: &mut Block) -> Fdcan {
+        // SAFETY: the block covers every FDCAN register, and each test keeps it until its end.
+        unsafe { Fdcan::from_ptr(block.as_mut_ptr().cast()) }
+    }
+
+    /// The status of an RX FIFO with `level` frames, the oldest in element `get`.
+    fn status(level: u8, get: u8) -> Rxfs {
+        let mut status = Rxfs(0);
+        status.set_ffl(level);
+        status.set_fgi(get);
+        status
+    }
+
+    /// An element with 8 data bytes and `timestamp`.
+    fn element(timestamp: u16) -> (RxElementR0, RxElementR1, u8, bool) {
+        let r1 = RxElementR1::from_bits(8 << 16 | u32::from(timestamp));
+        (RxElementR0::from_bits(0), r1, 8, false)
+    }
+
+    /// Never a valid acknowledge index: shows that RXFnA was not written.
+    const UNTOUCHED: u32 = 0xFFFF_FFFF;
+
+    /// Config mode comes and goes during the read and leaves the FIFO empty: no frame, nothing to acknowledge. An error
+    /// of that read does not count either.
+    #[test]
+    fn a_fifo_reset_during_the_read_returns_nothing() {
+        for failed in [false, true] {
+            let mut block = [0; 0x400 / 4];
+            let can = registers(&mut block);
+            can.rxfs(0).write_value(status(1, 2));
+            can.rxfa(0).write_value(Rxfa(UNTOUCHED));
+            let resets = AtomicU32::new(u32::MAX);
+            let read = |_| {
+                resets.fetch_add(1, Ordering::Relaxed);
+                can.rxfs(0).write_value(status(0, 0));
+                if failed {
+                    Err(Error::BufferTooSmall)
+                } else {
+                    Ok(element(1))
+                }
+            };
+            let instance = FdCanInstance::FdCan2;
+            let finish = unless_reset(&resets);
+            let taken = take_fifo_frame(instance, can, RxFifo::Fifo0, read, finish);
+            assert!(matches!(taken, Ok(None)));
+            assert_eq!(can.rxfa(0).read().0, UNTOUCHED);
+        }
+    }
+
+    /// A new frame lies in the same element after the reset, so the indices look as before.
+    #[test]
+    fn a_frame_after_the_reset_is_read_again() {
+        let mut block = [0; 0x400 / 4];
+        let can = registers(&mut block);
+        can.rxfs(1).write_value(status(1, 0));
+        can.rxfa(1).write_value(Rxfa(UNTOUCHED));
+        let resets = AtomicU32::new(0);
+        let mut reads = 0;
+        let read = |_| {
+            reads += 1;
+            if reads == 1 {
+                resets.fetch_add(1, Ordering::Relaxed);
+            }
+            Ok(element(reads))
+        };
+        let instance = FdCanInstance::FdCan2;
+        let finish = unless_reset(&resets);
+        let taken = take_fifo_frame(instance, can, RxFifo::Fifo1, read, finish);
+        let (header, _) = taken.unwrap().unwrap();
+        assert_eq!(header.timestamp, 2);
+        assert_eq!(can.rxfa(1).read().0, 0);
+    }
+
+    #[cfg(feature = "h7")]
+    #[test]
+    fn a_buffer_reset_during_the_read_returns_nothing() {
+        use crate::pac::fdcan::regs::Ndat1;
+        let mut block = [0; 0x400 / 4];
+        let can = registers(&mut block);
+        can.ndat1().write_value(Ndat1(0b10));
+        let resets = AtomicU32::new(0);
+        let read = || {
+            resets.fetch_add(1, Ordering::Relaxed);
+            can.ndat1().write_value(Ndat1(0));
+            Ok(element(1))
+        };
+        let instance = FdCanInstance::FdCan2;
+        let finish = unless_reset(&resets);
+        let taken = crate::rx_buffer::take_frame(instance, can, 1, 40, read, finish);
+        assert!(matches!(taken, Ok(None)));
+        // Plain memory would show the 1 that acknowledges the frame.
+        assert_eq!(can.ndat1().read().0, 0);
     }
 
     /// As documented: the later of two waiters on one source is woken, the earlier one is not.
@@ -426,7 +595,7 @@ mod tests {
         let wakers = RxWakers::new();
         let (first, first_waker) = Task::new();
         let (second, second_waker) = Task::new();
-        let empty = || Ok(None::<u8>);
+        let empty = || Ok::<_, Error>(None::<u8>);
         let future = pin!(receive_with(&wakers.fifos[0], empty));
         assert_eq!(poll(future, &first_waker), Poll::Pending);
         let future = pin!(receive_with(&wakers.fifos[0], empty));

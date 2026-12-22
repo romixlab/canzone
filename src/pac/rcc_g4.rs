@@ -175,6 +175,28 @@ pub mod regs {
         pub fn set_hseon(&mut self, val: bool) {
             self.0 = (self.0 & !(0x01 << 16usize)) | (((val as u32) & 0x01) << 16usize);
         }
+        ///HSE clock ready flag
+        #[inline(always)]
+        pub const fn hserdy(&self) -> bool {
+            let val = (self.0 >> 17usize) & 0x01;
+            val != 0
+        }
+        ///HSE clock ready flag
+        #[inline(always)]
+        pub fn set_hserdy(&mut self, val: bool) {
+            self.0 = (self.0 & !(0x01 << 17usize)) | (((val as u32) & 0x01) << 17usize);
+        }
+        ///Main PLL clock ready flag
+        #[inline(always)]
+        pub const fn pllrdy(&self) -> bool {
+            let val = (self.0 >> 25usize) & 0x01;
+            val != 0
+        }
+        ///Main PLL clock ready flag
+        #[inline(always)]
+        pub fn set_pllrdy(&mut self, val: bool) {
+            self.0 = (self.0 & !(0x01 << 25usize)) | (((val as u32) & 0x01) << 25usize);
+        }
     }
     impl Default for Cr {
         #[inline(always)]
@@ -184,13 +206,20 @@ pub mod regs {
     }
     impl core::fmt::Debug for Cr {
         fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
-            f.debug_struct("Cr").field("hseon", &self.hseon()).finish()
+            f.debug_struct("Cr")
+                .field("hseon", &self.hseon())
+                .field("hserdy", &self.hserdy())
+                .field("pllrdy", &self.pllrdy())
+                .finish()
         }
     }
     #[cfg(feature = "defmt")]
     impl defmt::Format for Cr {
         fn format(&self, f: defmt::Formatter) {
-            defmt::write!(f, "Cr {{ hseon: {=bool:?} }}", self.hseon())
+            defmt::write!(
+                f, "Cr {{ hseon: {=bool:?}, hserdy: {=bool:?}, pllrdy: {=bool:?} }}",
+                self.hseon(), self.hserdy(), self.pllrdy()
+            )
         }
     }
     ///PLL configuration register
