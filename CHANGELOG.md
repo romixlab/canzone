@@ -27,6 +27,7 @@ All notable changes to this crate are recorded here, newest first. The format fo
 - Async receive: `RxFifoReceiver` and, on H7, `RxBufferReceiver` wait for frames while the `FdCan` sends. (Y3)
 - HIL ID sweep: every standard ID and 135 extended ones, with and without filters, in loopback and between two boards. (Y7)
 - `hil/host`: a PC with a SocketCAN interface sends the ID sweep to a board or checks the board's. (Q6)
+- `configure_pins!(tx_open_drain: .., rx: ..)` connects an instance to a single-wire bus without transceivers. (I4, Q4a)
 
 ### Changed
 
