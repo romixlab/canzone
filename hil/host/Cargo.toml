@@ -1,0 +1,12 @@
+[package]
+name = "hil-host"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "The PC as the other node of the HIL tests, through SocketCAN (FEATURES.md Q6)"
+
+[dependencies]
+clap = { version = "4.6", features = ["derive"] }
+hil-common = { path = "../common" }
+libc = "0.2.192"
+thiserror = "2.0"

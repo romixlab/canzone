@@ -2,6 +2,7 @@
 # Board <-> board HIL runner (FEATURES.md Q5a): B129A (STLink) and B135B (J-Link) on one CAN bus.
 #
 #   hil/run-bus.sh [scenario ...]      scenarios: frames_129_to_135 frames_135_to_129 soak_129_to_135 soak_135_to_129 standby_quiet ack_missing
+#                                      ids_129_to_135 ids_135_to_129 ids_129_to_135_filtered ids_135_to_129_filtered
 #
 # Each scenario starts the receiving board first (it waits up to 30 s for its first frame) and starts the sender once the receiver logged RX READY.
 # Probes are picked by name; override with B129_PROBE / B135_PROBE (`VID:PID:SERIAL` from `probe-rs list`).
@@ -22,8 +23,8 @@ export CARGO_TARGET_THUMBV6M_NONE_EABI_RUNNER="probe-rs run --chip STM32G0B1CEUx
 export CARGO_TARGET_THUMBV7EM_NONE_EABIHF_RUNNER="probe-rs run --chip STM32H725IGKx --probe $B135_PROBE"
 
 # Build both first so flashing starts right after (the receiver's wait is counted from its own start).
-(cd b129 && cargo test --test bus --no-run -q) || exit 2
-(cd b135 && cargo test --test bus --no-run -q) || exit 2
+(cd b129 && cargo test --test bus --test id_sweep_bus --no-run -q) || exit 2
+(cd b135 && cargo test --test bus --test id_sweep_bus --no-run -q) || exit 2
 
 # A board keeps running its last test after probe-rs exits (a sender retries unACKed frames forever), so reset
 # both before every run: the other side must not see leftovers.
@@ -32,8 +33,8 @@ reset_boards() {
   probe-rs reset --chip STM32H725IGKx --probe "$B135_PROBE" >/dev/null 2>&1
 }
 
-run() { # board test log
-  (cd "$1" && cargo test --test bus -q -- "$2") >"bus-logs/$3.log" 2>&1
+run() { # board test log, of the test binary $suite
+  (cd "$1" && cargo test --test "${suite:-bus}" -q -- "$2") >"bus-logs/$3.log" 2>&1
 }
 
 # $1 scenario, $2 receiver board, $3 receiver test, $4 sender board, $5 sender test, $6 optional second sender
@@ -59,7 +60,7 @@ reset_boards
 # The relay latches, but set it explicitly: B129A has no terminator.
 (cd b135 && cargo test --test bus -q -- terminate_on) >bus-logs/terminate_on.log 2>&1 || { echo "FAIL terminate_on"; exit 1; }
 
-all="frames_129_to_135 frames_135_to_129 soak_129_to_135 soak_135_to_129 standby_quiet ack_missing"
+all="frames_129_to_135 frames_135_to_129 soak_129_to_135 soak_135_to_129 standby_quiet ack_missing ids_129_to_135 ids_135_to_129 ids_129_to_135_filtered ids_135_to_129_filtered"
 for s in ${@:-$all}; do
   case $s in
     frames_129_to_135) scenario $s b135 receive_frames b129 send_frames ;;
@@ -68,6 +69,10 @@ for s in ${@:-$all}; do
     soak_135_to_129)   scenario $s b129 receive_soak b135 send_soak ;;
     standby_quiet)     scenario $s b135 expect_silence b129 send_in_standby send_awake ;;
     ack_missing)       echo "== $s"; reset_boards; run b129 no_ack $s && echo "PASS $s" || { echo "FAIL $s, see hil/bus-logs/$s.log"; failed=1; } ;;
+    ids_129_to_135)    suite=id_sweep_bus scenario $s b135 receive_every_id b129 send_ids ;;
+    ids_135_to_129)    suite=id_sweep_bus scenario $s b129 receive_every_id b135 send_ids ;;
+    ids_129_to_135_filtered) suite=id_sweep_bus scenario $s b135 receive_through_filters b129 send_ids ;;
+    ids_135_to_129_filtered) suite=id_sweep_bus scenario $s b129 receive_through_filters b135 send_ids ;;
     *) echo "unknown scenario $s"; failed=1 ;;
   esac
 done

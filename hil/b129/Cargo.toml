@@ -58,9 +58,24 @@ harness = false
 name = "errors"
 harness = false
 
+[[test]]
+name = "id_sweep"
+harness = false
+
+[[test]]
+name = "id_sweep_bus"
+harness = false
+test = false # needs a second node, see hil/run-bus.sh and hil/host
+
+[[test]]
+name = "single_wire"
+harness = false
+test = false # needs jumpers: `cargo test --test single_wire`, see the file
+
 [dependencies]
 hil-bus-errors = { path = "../bus_errors" }
 hil-common = { path = "../common" }
+hil-id-sweep = { path = "../id_sweep" }
 hil-rx-fifo = { path = "../rx_fifo" }
 hil-timestamps = { path = "../timestamps" }
 hil-tx-completion = { path = "../tx_completion" }

@@ -24,6 +24,8 @@ test-all:
     cargo test --features g0,stats
     cargo test --features h7,asynchronous
     cargo test --features g0,asynchronous
+    cargo test --manifest-path hil/common/Cargo.toml
+    cargo test --manifest-path hil/host/Cargo.toml
     cargo run --manifest-path tools/gen-pac/Cargo.toml -- --check
 
 # The G0 library alone does not build for thumbv6m yet (FEATURES.md P2); `just mcu` builds it there as the B129
@@ -40,12 +42,17 @@ lint:
     cargo clippy --target thumbv7em-none-eabihf --no-default-features --features h7 -- -D warnings
     cargo clippy --target thumbv7em-none-eabihf --features g4,embassy -- -D warnings
     cargo clippy --target thumbv7em-none-eabihf --no-default-features --features g4 -- -D warnings
+    cargo clippy --manifest-path hil/common/Cargo.toml --all-targets -- -D warnings
+    cargo clippy --manifest-path hil/host/Cargo.toml --all-targets -- -D warnings
 
-# Build the firmware crates: the HIL tests of each board and the H7 example (no board needed)
+# `--tests` leaves out the tests that need a second node or jumpers, so they are named.
+# Build the firmware crates: the HIL tests of each board and the examples (no board needed)
 mcu:
-    cd hil/b129 && cargo build --locked --tests
-    cd hil/b135 && cargo build --locked --tests
+    cd hil/b129 && cargo build --locked --tests --test bus --test id_sweep_bus --test single_wire
+    cd hil/b135 && cargo build --locked --tests --test bus --test id_sweep_bus
     cd examples/h7_embassy && cargo build --locked
+    cd examples/g0_embassy && cargo build --locked
+    cd examples/g0_embassy && cargo build --locked --no-default-features --features b129a
 
 # A library: nothing to put on PATH, install is a build check
 install:

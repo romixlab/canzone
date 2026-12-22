@@ -70,9 +70,19 @@ harness = false
 name = "power"
 harness = false
 
+[[test]]
+name = "id_sweep"
+harness = false
+
+[[test]]
+name = "id_sweep_bus"
+harness = false
+test = false # needs a second node, see hil/run-bus.sh and hil/host
+
 [dependencies]
 hil-bus-errors = { path = "../bus_errors" }
 hil-common = { path = "../common" }
+hil-id-sweep = { path = "../id_sweep" }
 hil-rx-fifo = { path = "../rx_fifo" }
 hil-timestamps = { path = "../timestamps" }
 hil-tx-completion = { path = "../tx_completion" }

@@ -243,6 +243,28 @@ pub fn fdcan1_config(board: &mut Board, layout: MessageRamLayout) -> FdCan<Confi
     can
 }
 
+/// FDCAN1 in Config mode for the ID sweep (FEATURES.md Y7), at 1 Mbit/s with the sample point at 83 % like B129A: 16
+/// frames in each RX FIFO, 8 in the TX FIFO, and 8 filters of each kind, which are off until set.
+pub fn id_sweep_config(board: &mut Board) -> FdCan<ConfigMode> {
+    let builder = defmt::unwrap!(board.builder.take());
+    let (layout, _) = defmt::unwrap!(
+        builder
+            .allocate_11bit_filters(8)
+            .and_then(|b| b.allocate_29bit_filters(8))
+            .and_then(|b| b.allocate_rx_fifo0_buffers(16, DataFieldSize::_8Bytes))
+            .and_then(|b| b.allocate_rx_fifo1_buffers(16, DataFieldSize::_8Bytes))
+            .map(|b| b.skip_dedicated_buffers())
+            .and_then(|b| b.allocate_tx_event_fifo_buffers(0))
+            .map(|b| b.tx_buffer_element_size(DataFieldSize::_8Bytes))
+            .and_then(|b| b.allocate_fifo_or_queue(8))
+            .and_then(|b| b.allocate_triggers(0))
+            .ok()
+    );
+    let mut can = fdcan1_config(board, layout);
+    can.set_nominal_bit_timing(defmt::unwrap!(NominalBitTiming::new(1, 52, 11, 11)));
+    can
+}
+
 /// Runs `fut` to completion like [hil_common::block_on_woken] and gives up after `timeout`.
 pub fn block_on_woken<F: core::future::Future>(timeout: Duration, fut: F) -> Option<F::Output> {
     let deadline = Instant::now() + timeout;

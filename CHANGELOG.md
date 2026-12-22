@@ -32,6 +32,10 @@ All notable changes to this crate are recorded here, newest first. The format fo
 - `into_sleep` and `wake`: a node leaves the bus once its frames are sent and returns with its settings. (M8)
 - `FdCanInstances::set_clock_divider` divides the FDCAN kernel clock of all instances. (M7)
 - `into_sleep_async`, `wake_async`, `into_config_mode_async` and `into_powered_down_async` change modes without blocking the executor. (I6)
+- HIL ID sweep: every standard ID and 135 extended ones, with and without filters, in loopback and between two boards. (Y7)
+- `hil/host`: a PC with a SocketCAN interface sends the ID sweep to a board or checks the board's. (Q6)
+- `configure_pins!(tx_open_drain: .., rx: ..)` connects an instance to a single-wire bus without transceivers. (I4, Q4a)
+- `examples/g0_embassy`: loopback, single-wire and bus programs for NUCLEO-G0B1RE and B129A. (D2)
 
 ### Changed
 

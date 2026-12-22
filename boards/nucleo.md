@@ -51,10 +51,11 @@ Why these:
 
 - **TX pins configured as open-drain AF**, no internal pull-up (the external 1 kΩ sets the edges). No diodes
   needed. If a TX pin can't be made open-drain, use a series Schottky (e.g. BAT54, cathode at TX).
-- **1 kΩ** with a short wire (< 20 cm, about 40 pF including pins) gives a recessive rise time of about
-  2.2·RC ≈ 90 ns. That's comfortable for 500 kbit/s and 1 Mbit/s nominal, and likely 2 Mbit/s data phase.
-  Each node sinks about 3.3 mA when dominant. For faster data phases, try 470 Ω (about 7 mA). Measure, and
-  record the working rates here.
+- **1 kΩ** with a short wire (< 20 cm, about 40 pF including pins) lets the pins read recessive after about
+  1.2·RC ≈ 50 ns (0.7 VDD). Up to 100 pF, 120 ns, 1 Mbit/s nominal and 2 Mbit/s data phase should work: the edge
+  stays below a quarter of the shortest bit. Each node sinks about 3.3 mA when dominant. For faster data phases, try
+  470 Ω (about 7 mA). These limits are calculated; the `single_wire` test of `hil/b129` measures them. Record the
+  working rates here.
 - Board ↔ board: extend the same wire and connect GNDs. Use one pull-up for the whole bus, not one per board.
 
 ## Single-wire CAN without transceivers
@@ -70,5 +71,5 @@ Several FDCAN controllers can share one wire without transceivers, as a wired-AN
   hardware) and between boards (e.g. Nucleo ↔ B129 FDCAN2 header pins).
 - Not a substitute for transceiver tests: no differential signalling, and no bus-off from shorted CAN_H/CAN_L.
   Bus errors can still be injected by holding the wire low or by mismatched bit rates.
-- The driver's pin setup must allow open-drain TX. `canzone::embassy::configure_pins!` currently hard-codes
-  push-pull (FEATURES.md I4).
+- `canzone::embassy::configure_pins!(tx_open_drain: .., rx: ..)` sets up the pins (FEATURES.md I4); its documentation
+  has a table of bit rate limits.
