@@ -25,11 +25,11 @@ pub mod fdcan_h7;
 #[cfg(feature = "h7")]
 pub use fdcan_h7 as fdcan;
 
-#[cfg(feature = "g0")]
+#[cfg(any(feature = "g0", feature = "g4"))]
 #[rustfmt::skip]
 #[allow(non_camel_case_types, non_snake_case, unused, clippy::upper_case_acronyms)]
 pub mod fdcan_v1;
-#[cfg(feature = "g0")]
+#[cfg(any(feature = "g0", feature = "g4"))]
 pub use fdcan_v1 as fdcan;
 
 // Trimmed by the generator to the registers and fields the driver uses.
@@ -39,6 +39,13 @@ pub use fdcan_v1 as fdcan;
 pub(crate) mod rcc_g0;
 #[cfg(all(feature = "rcc", feature = "g0"))]
 pub(crate) use rcc_g0 as rcc;
+
+#[cfg(all(feature = "rcc", feature = "g4"))]
+#[rustfmt::skip]
+#[allow(non_camel_case_types, non_snake_case, unused, clippy::upper_case_acronyms)]
+pub(crate) mod rcc_g4;
+#[cfg(all(feature = "rcc", feature = "g4"))]
+pub(crate) use rcc_g4 as rcc;
 
 #[cfg(all(feature = "rcc", feature = "h7"))]
 #[rustfmt::skip]
@@ -53,6 +60,12 @@ pub(crate) use rcc_h7 as rcc;
 pub(crate) mod mapping_g0;
 #[cfg(feature = "g0")]
 pub(crate) use mapping_g0 as mapping;
+
+#[cfg(feature = "g4")]
+#[rustfmt::skip]
+pub(crate) mod mapping_g4;
+#[cfg(feature = "g4")]
+pub(crate) use mapping_g4 as mapping;
 
 #[cfg(feature = "h7")]
 #[rustfmt::skip]

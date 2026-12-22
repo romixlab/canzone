@@ -8,6 +8,8 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 ### Added
 
+- STM32G4 support (feature `g4`), up to three instances. Host-tested only, not run on a G4 yet. (P3)
+- A clear compile error when no chip feature, several, or the unsupported `l5` is selected. (P5)
 - `FdCan::timestamp_counter` reads TSCV, and `TimestampExtender` extends 16-bit stamps over the counter's wrap. (S4)
 - TX events: a frame with a `marker` returns its start time through `take_tx_event` or `TxEventReader`. (X5, S3)
 - `FdCan::tx_event_capacity`: how many TX events the controller holds, 0 on H7 without an event FIFO. (X5)

@@ -370,12 +370,7 @@ impl State {
     }
 }
 
-#[cfg(feature = "h7")]
-const INSTANCES: usize = 3;
-#[cfg(not(feature = "h7"))]
-const INSTANCES: usize = 2;
-
-static STATES: [State; INSTANCES] = [const { State::new() }; INSTANCES];
+static STATES: [State; FdCanInstance::COUNT] = [const { State::new() }; FdCanInstance::COUNT];
 
 pub(crate) fn state(instance: FdCanInstance) -> &'static State {
     &STATES[instance as usize]

@@ -1,5 +1,18 @@
 #![no_std]
 
+#[cfg(not(any(feature = "h7", feature = "g0", feature = "g4", feature = "l5")))]
+compile_error!("canzone needs the chip family: enable one of the features `h7`, `g0` or `g4`");
+#[cfg(any(
+    all(feature = "h7", any(feature = "g0", feature = "g4", feature = "l5")),
+    all(feature = "g0", any(feature = "g4", feature = "l5")),
+    all(feature = "g4", feature = "l5"),
+))]
+compile_error!(
+    "canzone supports one chip family per build: enable only one of `h7`, `g0`, `g4` and `l5`"
+);
+#[cfg(feature = "l5")]
+compile_error!("canzone does not support STM32L5 yet (FEATURES.md P4): use `h7`, `g0` or `g4`");
+
 pub mod config;
 #[cfg(feature = "h7")]
 pub mod message_ram_builder;

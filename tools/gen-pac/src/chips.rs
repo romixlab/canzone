@@ -30,6 +30,15 @@ pub const CHIPS: &[Chip] = &[
         msgram_len_words: 512,
         rcc_extra: &[("cr", &["hseon"]), ("pllcfgr", &["pllqen"])],
     },
+    Chip {
+        feature: "g4",
+        // Has all three instances. G471, G491 and G4A1 have FDCAN1 and FDCAN2, G431 and G441 only FDCAN1, at the same
+        // addresses and with the same RCC bits.
+        chip: "stm32g474re",
+        // Three blocks of 212 words, one per instance (RM0440, FDCAN message RAM).
+        msgram_len_words: 636,
+        rcc_extra: &[("cr", &["hseon"]), ("pllcfgr", &["pllqen"])],
+    },
 ];
 
 impl Chip {

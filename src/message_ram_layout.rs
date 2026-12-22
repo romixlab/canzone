@@ -145,7 +145,7 @@ impl MessageRamLayout {
 
 /// Words of the fixed per-instance message RAM block on FDCAN lite cores: 28 standard filters (1 word),
 /// 8 extended filters (2), 2 RX FIFOs of 3 elements (18 each), 3 TX event elements (2) and 3 TX buffers (18).
-/// Instance n starts at n * 212 words (RM0444, FDCAN message RAM; stm32-data: FDCAN2 RAM at +0x350).
+/// Instance n starts at n * 212 words (RM0444 and RM0440, FDCAN message RAM; stm32-data: FDCAN2 RAM at +0x350).
 #[cfg(not(feature = "h7"))]
 pub(crate) const LITE_INSTANCE_WORDS: usize = 28 + 8 * 2 + 2 * 3 * 18 + 3 * 2 + 3 * 18;
 
@@ -479,6 +479,17 @@ mod tests {
         // stm32-data: FDCAN2 message RAM at 0x4000_B750 = 0x4000_B400 + 0x350 bytes.
         assert_eq!(lite_region(FdCanInstance::FdCan2), 0x350 / 4..2 * 212);
         assert!(lite_region(FdCanInstance::FdCan2).end <= crate::pac::FDCAN_MSGRAM_LEN_WORDS);
+    }
+
+    /// RM0440 Rev 9 p. 1967: each block starts 0x350 bytes after the one before.
+    #[cfg(feature = "g4")]
+    #[test]
+    fn g4_third_region_ends_the_message_ram() {
+        assert_eq!(lite_region(FdCanInstance::FdCan3), 0x6A0 / 4..3 * 212);
+        assert_eq!(
+            lite_region(FdCanInstance::FdCan3).end,
+            crate::pac::FDCAN_MSGRAM_LEN_WORDS
+        );
     }
 }
 

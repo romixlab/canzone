@@ -124,9 +124,10 @@ mod fdcan_h7 {
     }
 }
 
-#[cfg(feature = "g0")]
+#[cfg(any(feature = "g0", feature = "g4"))]
 mod fdcan_v1 {
-    //! FDCAN lite: RM0444 (STM32G0x1) section 34.4 "FDCAN registers".
+    //! FDCAN lite: RM0444 (STM32G0x1) section 34.4 "FDCAN registers". RM0440 Rev 9 (STM32G4) section 44.4 has the same
+    //! offsets and fields.
     use super::expect;
     use crate::pac::fdcan_v1::Fdcan;
     use crate::pac::fdcan_v1::vals::Anfs;
@@ -245,5 +246,37 @@ mod rcc_g0 {
         expect(0x58, 0b10 << 8, |p| {
             rcc(p).ccipr2().write(|w| w.set_fdcansel(Fdcansel::HSE))
         });
+    }
+}
+
+#[cfg(all(feature = "g4", feature = "rcc"))]
+mod rcc_g4 {
+    //! RM0440 Rev 9 section 7.4 "RCC registers": APB1RSTR1 p. 301, APB1ENR1 p. 309, CCIPR p. 323.
+    use super::expect;
+    use crate::pac::rcc_g4::{Rcc, vals::Fdcansel};
+
+    fn rcc(p: *mut ()) -> Rcc {
+        unsafe { Rcc::from_ptr(p) }
+    }
+
+    #[test]
+    fn fdcan_clock() {
+        expect(0x00, 1 << 16, |p| rcc(p).cr().write(|w| w.set_hseon(true)));
+        expect(0x0C, 1 << 20, |p| {
+            rcc(p).pllcfgr().write(|w| w.set_pllqen(true))
+        });
+        expect(0x38, 1 << 25, |p| {
+            rcc(p).apb1rstr1().write(|w| w.set_fdcanrst(true))
+        });
+        expect(0x58, 1 << 25, |p| {
+            rcc(p).apb1enr1().write(|w| w.set_fdcanen(true))
+        });
+        expect(0x88, 0b01 << 24, |p| {
+            rcc(p).ccipr().write(|w| w.set_fdcansel(Fdcansel::PLL1_Q))
+        });
+        expect(0x88, 0b10 << 24, |p| {
+            rcc(p).ccipr().write(|w| w.set_fdcansel(Fdcansel::PCLK1))
+        });
+        assert_eq!(Fdcansel::HSE.to_bits(), 0b00);
     }
 }

@@ -1,7 +1,7 @@
 # Working on this crate
 
 `canzone` is a stand-alone `no_std` driver for the Bosch M_CAN / ST FDCAN peripheral. Intended targets: STM32 H7,
-H5, G0, G4 and L5. Today only H7 and (partially) G0 exist.
+H5, G0, G4 and L5. Today H7, (partially) G0 and G4 (untested on hardware) exist.
 It has no external PAC or HAL dependency: registers live in `src/pac` (generated from stm32-data). Optional
 async support is built on embassy-sync. Design goals are listed in [README.md](README.md).
 
@@ -60,7 +60,8 @@ its relevance for analyzers vs. nodes, and its test coverage.
 
 ## Building
 
-Exactly one chip feature must be enabled (`h7`, `g0`; `h5`, `g4` and `l5` are not implemented yet).
+Exactly one chip feature must be enabled (`h7`, `g0`, `g4`), anything else is a `compile_error!`; `h5` and `l5` are not
+implemented yet.
 
 CI (`.github/workflows/ci.yml`) runs `just lint`, `just test` and `just mcu`, any warning fails it.
 
@@ -69,9 +70,10 @@ CI (`.github/workflows/ci.yml`) runs `just lint`, `just test` and `just mcu`, an
 cargo build --target thumbv7em-none-eabihf --features h7
 cargo build --target thumbv7em-none-eabihf --features h7,embassy
 cargo build --target thumbv7em-none-eabihf --no-default-features --features h7   # no rcc
+cargo build --target thumbv7em-none-eabihf --features g4,embassy
 cargo build --target thumbv6m-none-eabi    --features g0          # currently broken, see FEATURES.md P2
 cargo clippy --target thumbv7em-none-eabihf --features h7,embassy
-cargo test --features h7 && cargo test --features g0
+cargo test --features h7 && cargo test --features g0 && cargo test --features g4
 cargo run --manifest-path tools/gen-pac/Cargo.toml -- --check
 
 # Example (run from its directory, it pins its own target and runner)
