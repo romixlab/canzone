@@ -961,8 +961,12 @@ impl FdCan<ConfigMode> {
         self.config.rx_fifo0.check(layout.rx_fifo0_len)?;
         self.config.rx_fifo1.check(layout.rx_fifo1_len)?;
         if layout != self.config.layout {
-            self.zero_msg_ram(layout.region());
+            // Before the elements change: a receiver that interrupts this finds no frame, one that was interrupted
+            // looks again.
             crate::rx_buffer::discard_all(self.can);
+            #[cfg(feature = "asynchronous")]
+            crate::asynchronous::on_reset(self.instance);
+            self.zero_msg_ram(layout.region());
         }
         self.config.layout = layout;
         self.can.sidfc().modify(|w| {

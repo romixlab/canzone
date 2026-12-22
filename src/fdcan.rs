@@ -476,6 +476,9 @@ impl<M> FdCan<M> {
         )?;
         // CCE resets TXBRP, TXBTO and TXBCF: save the outcomes first.
         crate::tx_completion::on_config_mode(self.can, self.instance);
+        // It resets the RX FIFOs too.
+        #[cfg(feature = "asynchronous")]
+        crate::asynchronous::on_reset(self.instance);
         // 1 = The CPU has write access to the protected configuration registers (while CCCR.INIT = ‘1’)
         self.can.cccr().modify(|w| w.set_cce(true));
         Ok(())

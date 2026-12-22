@@ -169,14 +169,18 @@ fn mode_and_elements(can: Fdcan, fifo: RxFifo) -> (bool, u8) {
 /// In overwrite mode `read` runs again, with another index, when the controller may have written the element meanwhile.
 /// What the earlier call returned, an error included, is dropped then. An error of the last `read` is returned and
 /// leaves the frame in the FIFO.
+///
+/// `finish` gets the acknowledge as a function. It calls it and returns true, or returns false to have the FIFO looked
+/// at again because it was reset meanwhile. With the whole [FdCan] borrowed that cannot happen: pass [always].
 pub(crate) fn take_element<T>(
     can: Fdcan,
     fifo: RxFifo,
     mut read: impl FnMut(u8) -> Result<T, Error>,
+    mut finish: impl FnMut(&dyn Fn()) -> bool,
 ) -> Result<Option<T>, Error> {
     let status = can.rxfs(fifo.nr());
-    let (overwrite, elements) = mode_and_elements(can, fifo);
     for _ in 0..READ_ATTEMPTS_MAX {
+        let (overwrite, elements) = mode_and_elements(can, fifo);
         let before = status.read();
         if before.ffl() == 0 {
             return Ok(None);
@@ -197,12 +201,23 @@ pub(crate) fn take_element<T>(
                 continue;
             }
         }
-        let element = element?;
-        // Moves the get index behind `index` (RM0468 Rev 3 p. 2590, RXFnA).
-        can.rxfa(fifo.nr()).write(|w| w.set_fai(index));
-        return Ok(Some(element));
+        let finished = finish(&|| {
+            if element.is_ok() {
+                // Moves the get index behind `index` (RM0468 Rev 3 p. 2590, RXFnA).
+                can.rxfa(fifo.nr()).write(|w| w.set_fai(index));
+            }
+        });
+        if finished {
+            return element.map(Some);
+        }
     }
     Err(Error::RxFifoOverwritten)
+}
+
+/// The `finish` of a take that Config mode cannot interrupt.
+pub(crate) fn always(acknowledge: &dyn Fn()) -> bool {
+    acknowledge();
+    true
 }
 
 #[cfg(test)]
@@ -213,6 +228,15 @@ mod tests {
     use crate::FdCanInstance;
     use crate::pac::fdcan::regs::Rxfs;
     use std::vec::Vec;
+
+    /// A take with the whole driver borrowed.
+    fn take_element<T>(
+        can: Fdcan,
+        fifo: RxFifo,
+        read: impl FnMut(u8) -> Result<T, Error>,
+    ) -> Result<Option<T>, Error> {
+        super::take_element(can, fifo, read, always)
+    }
 
     /// Byte offsets of RXFnS and RXFnA, FIFO 0 first.
     #[cfg(feature = "h7")]

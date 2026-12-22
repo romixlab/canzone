@@ -29,7 +29,12 @@ use portable_atomic::{AtomicU32, Ordering};
 #[cfg(feature = "asynchronous")]
 use crate::{Interrupts, TxFrameHeader};
 #[cfg(feature = "asynchronous")]
-use core::{future::poll_fn, task::Poll};
+use core::{
+    future::poll_fn,
+    task::{Poll, Waker},
+};
+#[cfg(feature = "asynchronous")]
+use embassy_sync::blocking_mutex::raw::{CriticalSectionRawMutex, RawMutex};
 #[cfg(feature = "asynchronous")]
 use embassy_sync::waitqueue::AtomicWaker;
 
@@ -188,10 +193,29 @@ impl Tracker {
         }
     }
 
-    /// Wakes the tasks waiting for an outcome. They check it themselves and wait on if theirs is still open.
+    /// Has `waker` woken when request number `generation` of buffer `idx` ends.
+    ///
+    /// Does nothing if the buffer was requested again: that request has ended, and the waker of the buffer belongs
+    /// to the task that waits for the new one. Check the outcome afterwards.
     #[cfg(feature = "asynchronous")]
-    fn wake_finished(&self) {
-        let waiting = self.waiting.swap(0, Ordering::AcqRel);
+    fn wait_for(&self, idx: usize, generation: u32, waker: &Waker) {
+        let (Some(slot), Some(finished)) = (self.slots.get(idx), self.finished.get(idx)) else {
+            return;
+        };
+        // A task of higher priority must not request the buffer between the check and the registration.
+        CriticalSectionRawMutex::new().lock(|| {
+            if Slot(slot.load(Ordering::Acquire)).generation() == generation {
+                finished.register(waker);
+                self.waiting.fetch_or(1 << idx, Ordering::AcqRel);
+            }
+        });
+    }
+
+    /// Wakes the tasks waiting for an outcome of `buffers`, one bit each. They check it themselves and wait on if
+    /// theirs is still open.
+    #[cfg(feature = "asynchronous")]
+    fn wake_finished(&self, buffers: u32) {
+        let waiting = self.waiting.fetch_and(!buffers, Ordering::AcqRel) & buffers;
         for (idx, waker) in self.finished.iter().enumerate() {
             if waiting & 1 << idx != 0 {
                 waker.wake();
@@ -348,6 +372,10 @@ pub(crate) fn request(can: Fdcan, buffer: TxBufferIdx) -> Result<TxRequest, Erro
     // Zeros have no effect, a read-modify-write could request a buffer again.
     can.txbar().write_value(Txbar(mask));
     slot.store(next.0, Ordering::Release);
+    // The interrupt of the request before this one may still be to come. Its task has to go before the task that waits
+    // for this one takes the waker over.
+    #[cfg(feature = "asynchronous")]
+    tracker(buffer.instance).wake_finished(mask);
     crate::stats::after_tx_request(buffer.instance, mask);
     // Until the request shows in TXBRP, the bits of the one before it are in the way.
     for _ in 0..SETTLE_READS {
@@ -383,7 +411,7 @@ pub(crate) fn on_config_mode(can: Fdcan, instance: FdCanInstance) {
         _ = slot.compare_exchange(old.0, new.0, Ordering::AcqRel, Ordering::Acquire);
     }
     #[cfg(feature = "asynchronous")]
-    tracker.wake_finished();
+    tracker.wake_finished(TX_BUFFERS_ALL);
 }
 
 /// Wakes the waiting tasks when a transmission completed or a cancellation finished.
@@ -391,7 +419,7 @@ pub(crate) fn on_config_mode(can: Fdcan, instance: FdCanInstance) {
 pub(crate) fn on_flags(instance: FdCanInstance, flags: Interrupts) {
     if flags.intersects(TX_ENDED) {
         let tracker = tracker(instance);
-        tracker.wake_finished();
+        tracker.wake_finished(TX_BUFFERS_ALL);
         tracker.space.wake();
     }
 }
@@ -450,24 +478,21 @@ impl TxRequest {
     #[cfg(feature = "asynchronous")]
     async fn finished_in(&mut self, can: Fdcan) -> Result<TxOutcome, Error> {
         let tracker = tracker(self.buffer.instance);
-        let waker = tracker
-            .finished
-            .get(self.buffer.idx())
-            .ok_or(Error::TxBufferIndexOutOfRange)?;
-        let bit = 1u32 << self.buffer.idx();
         poll_fn(|cx| {
-            // First the waker, then the check: an end between the two wakes this task again.
-            waker.register(cx.waker());
-            tracker.waiting.fetch_or(bit, Ordering::AcqRel);
+            // An ended request must not touch the waker: a later request of the buffer may use it.
+            if let Some(result) = self.outcome_in(can).transpose() {
+                return Poll::Ready(result);
+            }
             let enabled = Interrupts::from_bits_truncate(can.ie().read().0);
-            let result = match self.outcome_in(can) {
-                Ok(Some(outcome)) => Ok(outcome),
-                Ok(None) if enabled.contains(TX_ENDED) => return Poll::Pending,
-                Ok(None) => Err(Error::InterruptDisabled),
-                Err(error) => Err(error),
-            };
-            tracker.waiting.fetch_and(!bit, Ordering::AcqRel);
-            Poll::Ready(result)
+            if !enabled.contains(TX_ENDED) {
+                return Poll::Ready(Err(Error::InterruptDisabled));
+            }
+            tracker.wait_for(self.buffer.idx(), self.generation, cx.waker());
+            // Again: an end before the registration woke nobody.
+            match self.outcome_in(can).transpose() {
+                Some(result) => Poll::Ready(result),
+                None => Poll::Pending,
+            }
         })
         .await
     }
@@ -780,7 +805,12 @@ mod tests {
         core_ends(can, 1, true, false);
         let not_taken = request(can, buffer(instance, 2)).expect("buffer is free");
 
-        on_config_mode(can, instance);
+        #[cfg(feature = "asynchronous")]
+        let mut finish = crate::asynchronous::unless_reset(crate::asynchronous::resets(instance));
+        assert!(driver(can, instance).into_config_mode().is_ok());
+        // The receivers learn of it too (Y3).
+        #[cfg(feature = "asynchronous")]
+        assert!(!finish(&|| panic!("acknowledged after a reset")));
         assert_eq!(pending.outcome_in(can), Ok(Some(TxOutcome::Dropped)));
         assert_eq!(sent.outcome_in(can), Ok(Some(TxOutcome::Sent)));
         assert_eq!(not_taken.outcome_in(can), Ok(Some(TxOutcome::Dropped)));
@@ -860,6 +890,81 @@ mod tests {
             fn wake(self: Arc<Self>) {
                 self.0.fetch_add(1, SeqCst);
             }
+        }
+
+        fn task() -> (Arc<Wakes>, Waker) {
+            let wakes = Arc::new(Wakes(AtomicUsize::new(0)));
+            (wakes.clone(), Waker::from(wakes))
+        }
+
+        /// The task of the old frame runs after the buffer was requested again: the task of the new frame keeps its
+        /// wake-up. On the first instance, whose other tests wait for nothing.
+        #[test]
+        fn old_handle_leaves_the_next_wait_alone() {
+            let mut block = [0; 0x400 / 4];
+            let can = registers(&mut block);
+            can.ie()
+                .write_value(crate::pac::fdcan::regs::Ie(TX_ENDED.bits()));
+            let instance = FdCanInstance::FdCan1;
+            let buffer = buffer(instance, 8);
+            let (first_wakes, first_waker) = task();
+            let (second_wakes, second_waker) = task();
+
+            let mut first = request(can, buffer).expect("buffer is free");
+            core_takes(can);
+            let mut first = pin!(first.finished_in(can));
+            let mut first_cx = Context::from_waker(&first_waker);
+            assert_eq!(first.as_mut().poll(&mut first_cx), Poll::Pending);
+            core_ends(can, 8, true, false);
+            on_flags(instance, Interrupts::TX_COMPLETED);
+            assert_eq!(first_wakes.0.load(SeqCst), 1);
+
+            let mut second = request(can, buffer).expect("first frame was sent");
+            core_takes(can);
+            let mut second = pin!(second.finished_in(can));
+            let mut second_cx = Context::from_waker(&second_waker);
+            assert_eq!(second.as_mut().poll(&mut second_cx), Poll::Pending);
+            assert_eq!(
+                first.as_mut().poll(&mut first_cx),
+                Poll::Ready(Ok(TxOutcome::Sent))
+            );
+
+            core_ends(can, 8, false, true);
+            on_flags(instance, Interrupts::TX_CANCELLATION_FINISHED);
+            assert_eq!(second_wakes.0.load(SeqCst), 1, "wake-up lost");
+            assert_eq!(
+                second.as_mut().poll(&mut second_cx),
+                Poll::Ready(Ok(TxOutcome::NotSent))
+            );
+        }
+
+        /// The buffer is requested again before the interrupt handler ran, and the new task takes the waker over.
+        #[test]
+        fn next_request_wakes_the_wait_before_it() {
+            let mut block = [0; 0x400 / 4];
+            let can = registers(&mut block);
+            can.ie()
+                .write_value(crate::pac::fdcan::regs::Ie(TX_ENDED.bits()));
+            let buffer = buffer(FdCanInstance::FdCan1, 9);
+            let (wakes, waker) = task();
+
+            let mut first = request(can, buffer).expect("buffer is free");
+            core_takes(can);
+            let mut finished = pin!(first.finished_in(can));
+            let mut cx = Context::from_waker(&waker);
+            assert_eq!(finished.as_mut().poll(&mut cx), Poll::Pending);
+            core_ends(can, 9, true, false);
+
+            let second = request(can, buffer).expect("first frame was sent");
+            assert_eq!(wakes.0.load(SeqCst), 1, "wake-up lost");
+            assert_eq!(
+                finished.as_mut().poll(&mut cx),
+                Poll::Ready(Ok(TxOutcome::Sent))
+            );
+            // A wait that comes too late does not take the waker of the new request.
+            let tracker = tracker(FdCanInstance::FdCan1);
+            tracker.wait_for(9, second.generation.wrapping_sub(1), &waker);
+            assert_eq!(tracker.waiting.load(Ordering::Acquire) & 1 << 9, 0);
         }
 
         #[test]
