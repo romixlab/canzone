@@ -4,10 +4,9 @@ use crate::fdcan::Transmit;
 use crate::message_ram_layout::RxFifo;
 use crate::message_ram_layout::TxBufferIdx;
 use crate::pac::message_ram::{Esi, FrameFormat};
-use crate::pac::message_ram::{RxElementR0, RxElementR1, Xtd, dlc_to_len};
+use crate::pac::message_ram::{RxElementR0, RxElementR1, dlc_to_len};
 use crate::util::checked_wait;
 use crate::{Error, FdCan};
-use crate::{ExtendedId, StandardId};
 use exact_units::codec::{CanFdDlc, CanFdLengths, Coded};
 use exact_units::prefix::One;
 use exact_units::units::Byte;
@@ -39,6 +38,8 @@ pub struct TxFrameHeader {
     /// The M_CAN sends a classic remote frame even if `frame_format` is FD (Bosch M_CAN user manual, "Tx Buffer
     /// Element", RTR).
     pub remote: bool,
+    /// Store a [TxEvent](crate::TxEvent) with this marker when the frame went out. The transmit call fails with
+    /// [Error::NoTxEventFifo] when the layout has no TX event FIFO.
     pub marker: Option<u8>,
 }
 
@@ -209,11 +210,21 @@ impl<M: Transmit> FdCan<M> {
             data.len(),
             self.config.layout.tx_buffers_data_size.max_len(),
         )?;
+        self.check_marker(&tx_header)?;
         tx_buffer.fill(&tx_header, dlc);
         fill_data(tx_buffer.data, &tx_header, data);
 
         // Set as ready to transmit
         _ = self.tx_buffer_pend(idx);
+        Ok(())
+    }
+
+    /// A frame with a marker needs a TX event FIFO.
+    #[cfg(feature = "h7")]
+    fn check_marker(&self, tx_header: &TxFrameHeader) -> Result<(), Error> {
+        if tx_header.marker.is_some() && self.config.layout.tx_event_fifo_len == 0 {
+            return Err(Error::NoTxEventFifo);
+        }
         Ok(())
     }
 
@@ -322,6 +333,8 @@ impl<M: Transmit> FdCan<M> {
         #[cfg(not(feature = "h7"))]
         let max = 64;
         let dlc = tx_header.dlc(data.len(), max)?;
+        #[cfg(feature = "h7")]
+        self.check_marker(&tx_header)?;
         let status = self.can.txfqs().read();
         if status.tfqf() {
             return Err(Error::TxQueueFull);
@@ -381,17 +394,8 @@ pub struct RxFrameHeader {
 
 impl RxFrameHeader {
     pub(crate) fn from_element(r0: RxElementR0, r1: RxElementR1, truncated: bool) -> Self {
-        let id = match r0.xtd() {
-            // SAFETY: masked to 11 / 29 bits.
-            Xtd::ElevenBits => {
-                Id::Standard(unsafe { StandardId::new_unchecked(((r0.id() >> 18) & 0x7FF) as u16) })
-            }
-            Xtd::TwentyNineBits => {
-                Id::Extended(unsafe { ExtendedId::new_unchecked(r0.id() & 0x1FFF_FFFF) })
-            }
-        };
         Self {
-            id,
+            id: r0.frame_id(),
             rtr: r0.rtr(),
             frame_format: r1.fdf(),
             bit_rate_switching: r1.brs(),
@@ -452,6 +456,7 @@ impl<M: Receive> FdCan<M> {
 #[cfg(all(test, feature = "h7"))]
 mod tests {
     use super::*;
+    use crate::{ExtendedId, StandardId};
 
     #[test]
     fn rx_header_standard_id() {

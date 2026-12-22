@@ -157,7 +157,9 @@ pub(crate) mod lite {
     pub(crate) const RX_FIFO_ELEMENTS: u8 = 3;
     pub(crate) const RX_FIFO0: usize = 28 + 8 * 2;
     pub(crate) const RX_FIFO1: usize = RX_FIFO0 + 3 * ELEMENT_WORDS;
-    pub(crate) const TX_BUFFERS: usize = RX_FIFO1 + 3 * ELEMENT_WORDS + 3 * 2;
+    pub(crate) const TX_EVENTS: usize = RX_FIFO1 + 3 * ELEMENT_WORDS;
+    pub(crate) const TX_EVENT_ELEMENTS: u8 = 3;
+    pub(crate) const TX_BUFFERS: usize = TX_EVENTS + 3 * crate::tx_event::TX_EVENT_WORDS;
     pub(crate) const TX_BUFFER_ELEMENTS: u8 = 3;
 }
 
@@ -308,8 +310,14 @@ impl TxBufferElement {
             w.set_id(tx_header.id.reg_value());
         });
         self.t1.write(|w| {
-            w.set_message_marker_low(tx_header.marker.unwrap_or(0)); // TODO: make marker non-optional?
-            w.set_efc(EventFIFOControl::DontStoreTxEvents); // TODO: control TX event store
+            match tx_header.marker {
+                Some(marker) => {
+                    w.set_message_marker_low(marker);
+                    w.set_efc(EventFIFOControl::StoreTxEvents);
+                }
+                None => w.set_efc(EventFIFOControl::DontStoreTxEvents),
+            }
+            // Only for the M_CAN's external timestamp unit; the event has a timestamp without it.
             w.set_tsce(TimeStampCaptureEnable::Disabled);
             w.set_fdf(tx_header.frame_format);
             w.set_brs(tx_header.bit_rate_switching.into());
@@ -464,9 +472,43 @@ mod tests {
     #[test]
     fn lite_regions_are_disjoint_and_fit() {
         assert_eq!(LITE_INSTANCE_WORDS, 212);
+        // RM0444, FDCAN message RAM: TX event FIFO at 0x260, TX buffers at 0x278.
+        assert_eq!(lite::TX_EVENTS, 0x260 / 4);
+        assert_eq!(lite::TX_BUFFERS, 0x278 / 4);
         assert_eq!(lite_region(FdCanInstance::FdCan1), 0..212);
         // stm32-data: FDCAN2 message RAM at 0x4000_B750 = 0x4000_B400 + 0x350 bytes.
         assert_eq!(lite_region(FdCanInstance::FdCan2), 0x350 / 4..2 * 212);
         assert!(lite_region(FdCanInstance::FdCan2).end <= crate::pac::FDCAN_MSGRAM_LEN_WORDS);
+    }
+}
+
+#[cfg(test)]
+mod element_tests {
+    use super::*;
+    use crate::{Id, StandardId};
+
+    /// T1 of an element filled for a frame with `marker` (EFC bit 23, marker bits 31:24).
+    fn t1(marker: Option<u8>) -> u32 {
+        let mut words = [0u32; 2];
+        let t0 = words.as_mut_ptr();
+        // SAFETY: both header words lie in `words`.
+        let mut element = unsafe {
+            TxBufferElement {
+                t0: Reg::from_ptr(t0.cast()),
+                t1: Reg::from_ptr(t0.add(1).cast()),
+                data: &mut [],
+            }
+        };
+        let mut header = TxFrameHeader::classic(Id::Standard(StandardId::MAX));
+        header.marker = marker;
+        element.fill(&header, header.dlc(8, 8).unwrap());
+        element.t1.read().into_bits()
+    }
+
+    #[test]
+    fn a_marker_asks_for_a_tx_event() {
+        assert_eq!(t1(None), 8 << 16);
+        assert_eq!(t1(Some(0)), 1 << 23 | 8 << 16);
+        assert_eq!(t1(Some(0xA5)), 0xA5 << 24 | 1 << 23 | 8 << 16);
     }
 }

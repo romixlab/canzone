@@ -418,6 +418,17 @@ pub fn on_interrupt(instance: FdCanInstance, line: InterruptLine) {
     state.waker.wake();
 }
 
+/// See [FdCan::take_interrupt_flags].
+pub(crate) fn take_flags(instance: FdCanInstance, which: Interrupts) -> Interrupts {
+    let regs = instance.regs();
+    let mask = which.intersection(Interrupts::ALL).0;
+    let ir = regs.ir().read().0 & mask;
+    if ir != 0 {
+        regs.ir().write_value(Ir(ir));
+    }
+    Interrupts(ir | state(instance).take_events(mask))
+}
+
 impl<M> FdCan<M> {
     /// Interrupt sources the driver has enabled (IE).
     #[inline]
@@ -476,12 +487,7 @@ impl<M> FdCan<M> {
     /// handler saw it first.
     #[inline]
     pub fn take_interrupt_flags(&mut self, which: Interrupts) -> Interrupts {
-        let mask = which.intersection(Interrupts::ALL).0;
-        let ir = self.can.ir().read().0 & mask;
-        if ir != 0 {
-            self.can.ir().write_value(Ir(ir));
-        }
-        Interrupts(ir | self.state().take_events(mask))
+        take_flags(self.instance, which)
     }
 
     #[inline]

@@ -1,3 +1,4 @@
+use crate::{ExtendedId, Id, StandardId};
 use bitfield_struct::bitfield;
 use exact_units::codec::{CanFdDlc, Codec};
 
@@ -303,6 +304,22 @@ pub(crate) struct RxElementR0 {
     pub id: u32,
 }
 
+impl RxElementR0 {
+    /// The 11 or 29-bit identifier.
+    pub(crate) fn frame_id(self) -> Id {
+        match self.xtd() {
+            // SAFETY: masked to 11 bits.
+            Xtd::ElevenBits => Id::Standard(unsafe {
+                StandardId::new_unchecked(((self.id() >> 18) & 0x7FF) as u16)
+            }),
+            // SAFETY: masked to 29 bits.
+            Xtd::TwentyNineBits => {
+                Id::Extended(unsafe { ExtendedId::new_unchecked(self.id() & 0x1FFF_FFFF) })
+            }
+        }
+    }
+}
+
 /// Rx Buffer and FIFO element, second word.
 #[bitfield(u32, order = Msb, debug = false, defmt = cfg(feature = "defmt"))]
 pub(crate) struct RxElementR1 {
@@ -324,6 +341,32 @@ pub(crate) struct RxElementR1 {
     /// Rx timestamp (TSCV at start of frame, or external timestamp).
     #[bits(16)]
     pub rxts: u16,
+}
+
+/// TX event FIFO element, second word (Bosch M_CAN user manual, "Tx Event FIFO Element"; RM0468 / RM0444 FDCAN "Tx event
+/// FIFO element"). The first word has the layout of [RxElementR0].
+#[bitfield(u32, order = Msb, debug = false, defmt = cfg(feature = "defmt"))]
+pub(crate) struct TxEventElementE1 {
+    /// Copied from the TX buffer element.
+    #[bits(8)]
+    pub message_marker: u8,
+    /// 0b01 = sent, 0b10 = sent in spite of cancellation.
+    #[bits(2)]
+    pub event_type: u8,
+    #[bits(1)]
+    pub edl: FrameFormat,
+    #[bits(1)]
+    pub brs: bool,
+    #[bits(4)]
+    pub dlc: u8,
+    /// Timestamp counter at the start of the frame.
+    #[bits(16)]
+    pub txts: u16,
+}
+
+impl TxEventElementE1 {
+    /// `event_type` of a frame that was sent in spite of cancellation.
+    pub(crate) const DESPITE_CANCELLATION: u8 = 0b10;
 }
 
 /// Data length in bytes for a DLC (its low 4 bits). Classic frames carry at most 8 bytes, DLC 9..=15 still means 8
@@ -381,6 +424,22 @@ mod tests {
         assert!(r1.brs());
         assert_eq!(r1.dlc(), 15);
         assert_eq!(r1.rxts(), 0xBEEF);
+    }
+
+    /// TX event element E1 (Bosch M_CAN "Tx Event FIFO Element").
+    #[test]
+    fn tx_event_element_layout() {
+        let e1 = TxEventElementE1::new()
+            .with_message_marker(0xAB)
+            .with_event_type(TxEventElementE1::DESPITE_CANCELLATION)
+            .with_edl(FrameFormat::FD)
+            .with_brs(true)
+            .with_dlc(9)
+            .with_txts(0x1234);
+        assert_eq!(
+            e1.into_bits(),
+            0xAB << 24 | 1 << 23 | 1 << 21 | 1 << 20 | 9 << 16 | 0x1234
+        );
     }
 
     /// TX element T0/T1 (Bosch M_CAN "Tx Buffer Element").

@@ -1,7 +1,8 @@
 //! Hardware timestamps (FEATURES.md S1 to S4).
 //!
 //! The controller captures a 16-bit counter at the start of every frame it receives or sends (RM0444 and RM0468,
-//! FDCAN "Timestamp generation"): [RxFrameHeader::timestamp](crate::RxFrameHeader::timestamp). [TimestampSource](crate::config::TimestampSource) selects the
+//! FDCAN "Timestamp generation"): [RxFrameHeader::timestamp](crate::RxFrameHeader::timestamp) and
+//! [TxEvent::timestamp](crate::TxEvent::timestamp). [TimestampSource](crate::config::TimestampSource) selects the
 //! counter. [TimestampExtender] turns the 16-bit values into a time that doesn't wrap.
 
 use crate::FdCan;

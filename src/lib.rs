@@ -18,6 +18,7 @@ pub mod interrupt;
 mod message_ram_layout;
 pub mod status;
 pub mod timestamp;
+pub mod tx_event;
 pub mod tx_rx;
 
 pub use config::{BitTimingError, DataBitTiming, NominalBitTiming, TransceiverDelayCompensation};
@@ -39,6 +40,7 @@ pub use status::{
     Activity, ErrorCounters, ErrorState, LastErrorCode, ProtocolStatus, StatusReader,
 };
 pub use timestamp::TimestampExtender;
+pub use tx_event::{TxEvent, TxEventReader};
 pub use tx_rx::{RxFrameHeader, TxFrameHeader};
 
 #[cfg(feature = "rcc")]

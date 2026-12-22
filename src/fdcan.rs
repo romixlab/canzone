@@ -136,6 +136,10 @@ pub enum Error {
     TxQueueFull,
     /// The message RAM layout has no TX FIFO (H7: `allocate_fifo_or_queue(0)`).
     NoTxFifo,
+    /// A frame has a marker, but the message RAM layout has no TX event FIFO (H7: `allocate_tx_event_fifo_buffers(0)`).
+    NoTxEventFifo,
+    /// The TX event FIFO get index points outside the FIFO.
+    TxEventIndexOutOfRange,
     /// The filter index lies outside the filter list of the layout.
     FilterIndexOutOfRange,
     /// A range filter with `from > to`, or a mask wider than the ID.
