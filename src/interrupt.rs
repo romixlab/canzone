@@ -108,7 +108,8 @@ impl Interrupts {
     pub const TX_EVENT_FIFO_WATERMARK: Self = Self(1 << 13);
     /// DRX: message stored in a dedicated RX buffer.
     pub const DEDICATED_RX_BUFFER: Self = Self(1 << 19);
-    /// Every named source. IR bits 20/21 (BEC/BEU, message RAM ECC) are left out until FEATURES.md E5.
+    /// Every named source. IR bits 20 and 21 are BEC and BEU (message RAM ECC) in the Bosch M_CAN and reserved here
+    /// (RM0468 Rev 3 p. 2578): ECC errors have their own vector, see [ram_errors](crate::ram_errors).
     pub const ALL: Self = Self(0x3FCF_FFFF);
 }
 

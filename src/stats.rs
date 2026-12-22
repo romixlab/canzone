@@ -23,8 +23,12 @@
 pub(crate) use compiled_out::{
     after_tx_request, before_tx_request, frame_received, on_flags, on_power_up,
 };
+#[cfg(all(feature = "h7", not(feature = "stats")))]
+pub(crate) use compiled_out::ram_error;
 #[cfg(feature = "stats")]
 pub use counting::CanEvent;
+#[cfg(all(feature = "h7", feature = "stats"))]
+pub(crate) use counting::ram_error;
 #[cfg(feature = "stats")]
 pub(crate) use counting::{
     after_tx_request, before_tx_request, frame_received, on_flags, on_power_up,
@@ -44,6 +48,10 @@ mod compiled_out {
 
     #[inline(always)]
     pub(crate) fn frame_received(_: FdCanInstance) {}
+
+    #[cfg(feature = "h7")]
+    #[inline(always)]
+    pub(crate) fn ram_error(_: FdCanInstance, _: crate::RamErrorKind) {}
 
     #[inline(always)]
     pub(crate) fn before_tx_request(_: FdCanInstance, _: Fdcan, _: u32) {}
@@ -104,11 +112,17 @@ mod counting {
         /// Protocol errors in the data phase of a frame with bit rate switching (IR.PED).
         #[count(warn)]
         ProtocolErrorData,
+        /// ECC errors in the message RAM that were corrected. H7 only, see `canzone::ram_errors`; needs its `enable`.
+        #[count(warn)]
+        RamErrorCorrected,
+        /// ECC errors in the message RAM that gave the reader wrong data, like [Self::RamErrorCorrected].
+        #[count(error)]
+        RamErrorUncorrected,
     }
 
     impl CanEvent {
         /// Every event, for reading all counters.
-        pub const ALL: [Self; 9] = [
+        pub const ALL: [Self; 11] = [
             Self::FramesReceived,
             Self::FramesSent,
             Self::RxFifo0Lost,
@@ -118,9 +132,12 @@ mod counting {
             Self::BusOff,
             Self::ProtocolErrorArbitration,
             Self::ProtocolErrorData,
+            Self::RamErrorCorrected,
+            Self::RamErrorUncorrected,
         ];
 
-        /// The interrupts that feed the counters, all but [Self::FramesReceived].
+        /// The interrupts that feed the counters, all but [Self::FramesReceived] and the message RAM errors, which have
+        /// a vector of their own.
         ///
         /// Enable them, or poll with [FdCan::take_interrupt_flags], which counts what it takes. Protocol errors
         /// interrupt at the frame rate while a frame is retransmitted without an acknowledge: leave them out if that
@@ -266,6 +283,18 @@ mod counting {
             }
         }
 
+        #[cfg(feature = "h7")]
+        #[inline]
+        fn count_ram_error(&self, kind: crate::RamErrorKind) {
+            if let Some(counters) = self.counters() {
+                let event = match kind {
+                    crate::RamErrorKind::Corrected => CanEvent::RamErrorCorrected,
+                    crate::RamErrorKind::Uncorrected => CanEvent::RamErrorUncorrected,
+                };
+                add(counters, event, 1);
+            }
+        }
+
         /// Counts the requested buffers among `transmitted`, each request once.
         #[inline]
         fn count_sent(&self, counters: &Counters<CanEvent>, transmitted: u32) {
@@ -352,6 +381,13 @@ mod counting {
         }
     }
 
+    /// Counts an ECC error in the message RAM words of `instance`.
+    #[cfg(feature = "h7")]
+    #[inline]
+    pub(crate) fn ram_error(instance: FdCanInstance, kind: crate::RamErrorKind) {
+        stats(instance).count_ram_error(kind);
+    }
+
     /// Call right before writing `buffers` to TXBAR of `can`, the registers of `instance`.
     ///
     /// The write resets their TXBTO bits (RM0468 Rev 3 p. 2599), so frames not counted yet are counted here. Other
@@ -414,6 +450,16 @@ mod counting {
             }
         }
 
+        /// Whether an interrupt flag of the FDCAN feeds the counter.
+        fn has_flag(event: CanEvent) -> bool {
+            !matches!(
+                event,
+                CanEvent::FramesReceived
+                    | CanEvent::RamErrorCorrected
+                    | CanEvent::RamErrorUncorrected
+            )
+        }
+
         fn no_psr() -> Psr {
             panic!("PSR read resets fields, not expected here")
         }
@@ -441,9 +487,28 @@ mod counting {
             stats.requested.store(0b1, Ordering::Relaxed);
             stats.count_flags(&CNT, Interrupts::ALL, || psr(true, true), || 0b1);
             for event in CanEvent::ALL {
-                let expected = u64::from(event != CanEvent::FramesReceived);
+                let expected = u64::from(has_flag(event));
                 assert_eq!(CNT.get(event), expected, "{event:?}");
             }
+        }
+
+        #[cfg(feature = "h7")]
+        #[test]
+        fn ram_errors_count_by_kind() {
+            static CNT: Counters<CanEvent> = cnt::counters!(CanEvent, ram_errors);
+            let stats = Stats::new();
+            stats.count_ram_error(crate::RamErrorKind::Corrected);
+            stats.attach(&CNT, || Interrupts::NONE, || psr(false, false));
+            stats.count_ram_error(crate::RamErrorKind::Corrected);
+            assert_counts(&CNT, &[(CanEvent::RamErrorCorrected, 1)]);
+            stats.count_ram_error(crate::RamErrorKind::Uncorrected);
+            assert_counts(
+                &CNT,
+                &[
+                    (CanEvent::RamErrorCorrected, 1),
+                    (CanEvent::RamErrorUncorrected, 1),
+                ],
+            );
         }
 
         #[test]
@@ -498,7 +563,7 @@ mod counting {
         #[test]
         fn flags_from_before_attach_do_not_count() {
             static CNT: Counters<CanEvent> = cnt::counters!(CanEvent, stale_flags);
-            let once = |event| (event, u64::from(event != CanEvent::FramesReceived));
+            let once = |event| (event, u64::from(has_flag(event)));
             let flags = CanEvent::INTERRUPTS.difference(Interrupts::TX_COMPLETED);
             // the states were entered before, or entered and left
             for state in [true, false] {
