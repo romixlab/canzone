@@ -388,11 +388,7 @@ mod counting {
         /// reading and clearing its flag may count twice.
         pub fn count_events(&mut self, counters: &'static Counters<CanEvent>) {
             let instance = self.instance;
-            stats(instance).attach(
-                counters,
-                || read_flags(instance),
-                || read_psr(instance),
-            );
+            stats(instance).attach(counters, || read_flags(instance), || read_psr(instance));
         }
     }
 
