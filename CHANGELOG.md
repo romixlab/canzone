@@ -6,6 +6,8 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-22
+
 ### Added
 
 - GitHub CI and a justfile: `just lint`, `just test` and `just mcu`. (Q8)
