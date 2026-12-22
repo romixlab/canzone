@@ -247,7 +247,8 @@ impl BitTimingCalculator {
         data: BitTimingTarget,
         compensation: DelayCompensation,
     ) -> Result<FdBitTiming, CalculationError> {
-        if data.bit_rate.get() < nominal.bit_rate.get() {
+        // a data bit rate of 0 is refused as such below
+        if data.bit_rate.get() != 0 && data.bit_rate.get() < nominal.bit_rate.get() {
             return Err(CalculationError {
                 phase: BitPhase::Data,
                 reason: CalculationErrorReason::DataSlowerThanNominal,
@@ -1080,6 +1081,17 @@ mod tests {
             Err(CalculationError {
                 phase: BitPhase::Data,
                 reason: DataSlowerThanNominal,
+            })
+        );
+        assert_eq!(
+            calculator(64_000_000, 0, 0).fd(
+                target(1_000_000, 750),
+                target(0, 750),
+                DelayCompensation::Off
+            ),
+            Err(CalculationError {
+                phase: BitPhase::Data,
+                reason: ZeroBitRate,
             })
         );
     }
