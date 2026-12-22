@@ -114,7 +114,7 @@ To do:
 
 | ID | Feature | Status | An | No | Tests | Notes |
 |---|---|---|---|---|---|---|
-| M1 | `FdCanInstances` singleton, take/put back instances | ✅ Done | ● | ● | – | `StaticCell` guard. |
+| M1 | `FdCanInstances` singleton, take/put back instances | ✅ Done | ● | ● | H (put back) | `StaticCell` guard. `put_back` takes the instance from the driver itself. |
 | M2 | Clock enable + reset, clock-source sanity check | ✅ Done | ● | ● | H (regs, G0/G4 clock check) | H7, G0 and G4. One clock feeds every instance, so enable/disable only works when all instances are present. Optional `rcc` feature (default on): without it the HAL owns RCC (e.g. `embassy_stm32::rcc::enable_and_reset`) and `FdCanInstances::take` is used instead of `take_enabled`. The no-`rcc` path isn't used by the example yet. |
 | M3 | Clock disable (all instances in PoweredDown) | ✅ Done | ● | ● | HIL (B129A) | |
 | M4 | Core check (ENDN, CREL) | ✅ Done | ● | ● | – | Accepts only `CREL.REL == 3`. G4: RM0440 Rev 9 p. 1984 gives REL 3. Verify against the G0 lite core. |

@@ -125,8 +125,7 @@ pub enum Error {
     Timeout,
     /// Not all instances where returned to FdCanInstances prior to clock disabling (one clock feeds all instances).
     MissingInstance,
-    /// [put_back](FdCanInstances::put_back) called with the same [FdCanInstance](FdCanInstance) twice.
-    /// or tried to use TxBufferIdx from one CAN instance with another.
+    /// A [TxBufferIdx](crate::TxBufferIdx), [TxRequest](crate::TxRequest) or message RAM layout of another CAN instance.
     WrongInstance,
     TxBufferIndexOutOfRange,
     /// The RX FIFO get index points outside the FIFO configured in the layout.
@@ -342,33 +341,16 @@ impl FdCanInstances {
     }
 
     /// Put back an instance in [PoweredDownMode](PoweredDownMode), if it is not in this state yet, call into_powered_down_mode() and wait for it to finish.
-    pub fn put_back(
-        &mut self,
-        fdcan: FdCan<PoweredDownMode>,
-        instance: FdCanInstance,
-    ) -> Result<(), Error> {
-        match instance {
-            FdCanInstance::FdCan1 => {
-                if self.fdcan1.is_some() {
-                    return Err(Error::WrongInstance);
-                }
-                self.fdcan1 = Some(fdcan);
-            }
-            FdCanInstance::FdCan2 => {
-                if self.fdcan2.is_some() {
-                    return Err(Error::WrongInstance);
-                }
-                self.fdcan2 = Some(fdcan);
-            }
+    ///
+    /// It returns to the place of the [instance](FdCan::instance) the driver holds. That place is free: only one driver
+    /// exists per instance, as [new](Self::new) succeeds once.
+    pub fn put_back(&mut self, fdcan: FdCan<PoweredDownMode>) {
+        match fdcan.instance {
+            FdCanInstance::FdCan1 => self.fdcan1 = Some(fdcan),
+            FdCanInstance::FdCan2 => self.fdcan2 = Some(fdcan),
             #[cfg(any(feature = "h7", feature = "g4"))]
-            FdCanInstance::FdCan3 => {
-                if self.fdcan3.is_some() {
-                    return Err(Error::WrongInstance);
-                }
-                self.fdcan3 = Some(fdcan);
-            }
+            FdCanInstance::FdCan3 => self.fdcan3 = Some(fdcan),
         }
-        Ok(())
     }
 
     #[cfg(feature = "rcc")]
@@ -680,5 +662,47 @@ mod tests {
         assert!(clock_running(&[(CCIPR, 2 << 24)]));
         let reserved = [(CCIPR, 3 << 24), (CR, HSEON), (PLLCFGR, PLLQEN)];
         assert!(!clock_running(&reserved));
+    }
+}
+
+#[cfg(test)]
+mod put_back_tests {
+    use super::*;
+
+    /// The driver of `instance`, as [FdCanInstances::new] makes it. The registers are not accessed.
+    fn driver(instance: FdCanInstance) -> FdCan<PoweredDownMode> {
+        FdCan {
+            can: instance.regs(),
+            instance,
+            config: FdCanConfig::default(),
+            _mode: PhantomData,
+        }
+    }
+
+    #[test]
+    fn a_driver_returns_to_its_own_place() {
+        let all = [
+            FdCanInstance::FdCan1,
+            FdCanInstance::FdCan2,
+            #[cfg(any(feature = "h7", feature = "g4"))]
+            FdCanInstance::FdCan3,
+        ];
+        assert_eq!(all.len(), FdCanInstance::COUNT);
+        for returned in all {
+            let mut instances = FdCanInstances::empty();
+            instances.put_back(driver(returned));
+            for other in all.into_iter().filter(|other| *other != returned) {
+                assert!(matches!(
+                    instances.take(other),
+                    Err(Error::PeripheralTaken)
+                ));
+            }
+            let taken = instances.take(returned).unwrap();
+            assert_eq!(taken.instance(), returned);
+            assert!(matches!(
+                instances.take(returned),
+                Err(Error::PeripheralTaken)
+            ));
+        }
     }
 }
