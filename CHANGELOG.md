@@ -56,6 +56,7 @@ All notable changes to this crate are recorded here, newest first. The format fo
 - `abort_blocking` waits until the cancellation has finished; it returned before. (X3)
 - The configured timestamp source is applied, and the prescaler divides by its value instead of one more. (S1, S2)
 - A failed `into_config_mode` leaves the node running and turns automatic bus-off recovery on again. (M6)
+- An `apply_config` that fails leaves all settings as they were. (R3)
 
 ## [0.3.0] - 2026-12-22
 
