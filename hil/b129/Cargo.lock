@@ -659,6 +659,7 @@ dependencies = [
  "embassy-time",
  "embedded-test",
  "hil-common",
+ "hil-rx-fifo",
  "hil-timestamps",
  "portable-atomic",
 ]
@@ -666,6 +667,15 @@ dependencies = [
 [[package]]
 name = "hil-common"
 version = "0.1.0"
+
+[[package]]
+name = "hil-rx-fifo"
+version = "0.1.0"
+dependencies = [
+ "canzone",
+ "defmt 1.1.1",
+ "embassy-time",
+]
 
 [[package]]
 name = "hil-timestamps"

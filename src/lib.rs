@@ -30,6 +30,7 @@ pub mod id;
 pub mod interrupt;
 mod message_ram_layout;
 pub mod stats;
+pub mod rx_fifo_config;
 pub mod status;
 pub mod timestamp;
 pub mod tx_event;
@@ -52,6 +53,7 @@ pub use message_ram_layout::TxBufferIdx;
 pub use message_ram_layout::{DataFieldSize, MessageRamLayout};
 #[cfg(feature = "stats")]
 pub use stats::CanEvent;
+pub use rx_fifo_config::{RxFifoConfig, RxFifoMode};
 pub use status::{
     Activity, ErrorCounters, ErrorState, LastErrorCode, ProtocolStatus, StatusReader,
 };

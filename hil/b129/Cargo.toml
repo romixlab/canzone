@@ -34,8 +34,13 @@ harness = false
 name = "stats"
 harness = false
 
+[[test]]
+name = "rx_fifo"
+harness = false
+
 [dependencies]
 hil-common = { path = "../common" }
+hil-rx-fifo = { path = "../rx_fifo" }
 hil-timestamps = { path = "../timestamps" }
 canzone = { path = "../..", features = ["g0", "embassy", "defmt", "stats"] }
 embassy-stm32 = { version = "0.6.0", features = ["defmt", "time-driver-tim2", "stm32g0b1ce", "memory-x", "unstable-pac"] }

@@ -7,7 +7,9 @@ use crate::fdcan::{ConfigMode, FdCan, InternalLoopbackMode, LoopbackMode};
 use crate::interrupt::Interrupts;
 #[cfg(feature = "h7")]
 use crate::message_ram_layout::MessageRamLayout;
+use crate::message_ram_layout::RxFifo;
 use crate::pac::fdcan::regs::Tscc;
+use crate::rx_fifo_config::RxFifoConfig;
 use portable_atomic::Ordering;
 
 /// Why a [NominalBitTiming] or [DataBitTiming] was rejected.
@@ -519,6 +521,10 @@ pub struct FdCanConfig {
     pub timestamp_source: TimestampSource,
     /// Configures the Global Filter
     pub global_filter: GlobalFilter,
+    /// What RX FIFO 0 does when it is full, and its watermark (H7)
+    pub rx_fifo0: RxFifoConfig,
+    /// What RX FIFO 1 does when it is full, and its watermark (H7)
+    pub rx_fifo1: RxFifoConfig,
     /// Configures RAM layout
     #[cfg(feature = "h7")]
     pub layout: MessageRamLayout,
@@ -660,6 +666,8 @@ impl Default for FdCanConfig {
             clock_divider: ClockDivider::_1,
             timestamp_source: TimestampSource::None,
             global_filter: GlobalFilter::default(),
+            rx_fifo0: RxFifoConfig::default(),
+            rx_fifo1: RxFifoConfig::default(),
             #[cfg(feature = "h7")]
             layout: MessageRamLayout::default(),
             timeout_iterations_long: 10_000_000,
@@ -765,7 +773,8 @@ impl FdCan<ConfigMode> {
 
     /// Applies the settings of a new FdCanConfig See [`FdCanConfig`]
     ///
-    /// Fails with [Error::WrongInstance] if `config.layout` belongs to another instance.
+    /// Fails with [Error::WrongInstance] if `config.layout` belongs to another instance, and if an RX FIFO's settings
+    /// don't fit its length ([FdCan::set_rx_fifo_config]).
     #[inline]
     pub fn apply_config(&mut self, config: FdCanConfig) -> Result<(), Error> {
         self.set_data_bit_timing(config.dbtr);
@@ -782,6 +791,8 @@ impl FdCan<ConfigMode> {
         self.set_protocol_exception_handling(config.protocol_exception_handling);
         self.set_global_filter(config.global_filter);
         self.set_timestamp_counter_source(config.timestamp_source);
+        self.set_rx_fifo_config(RxFifo::Fifo0, config.rx_fifo0);
+        self.set_rx_fifo_config(RxFifo::Fifo1, config.rx_fifo1);
         #[cfg(feature = "h7")]
         self.set_layout(config.layout)?;
         #[cfg(not(feature = "h7"))]
@@ -938,13 +949,16 @@ impl FdCan<ConfigMode> {
     /// Configures RAM layout for this instance. When the layout changes, the RAM region it owns is zeroed
     /// (ECC initialisation), so applying the same layout again keeps what was written in Config mode.
     ///
-    /// Returns [Error::WrongInstance] if the layout was built for another instance.
+    /// Returns [Error::WrongInstance] if the layout was built for another instance, and an error if the settings of an
+    /// RX FIFO don't fit its length in the layout ([FdCan::set_rx_fifo_config]).
     #[cfg(feature = "h7")]
     #[inline]
     pub fn set_layout(&mut self, layout: MessageRamLayout) -> Result<(), Error> {
         if layout.instance.is_some_and(|i| i != self.instance) {
             return Err(Error::WrongInstance);
         }
+        self.config.rx_fifo0.check(layout.rx_fifo0_len)?;
+        self.config.rx_fifo1.check(layout.rx_fifo1_len)?;
         if layout != self.config.layout {
             self.zero_msg_ram(layout.region());
         }
