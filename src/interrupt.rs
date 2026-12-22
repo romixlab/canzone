@@ -336,7 +336,7 @@ pub(crate) struct State {
 }
 
 impl State {
-    const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self {
             events: AtomicU32::new(0),
             psr: AtomicU32::new(PSR_NOTHING_LATCHED),

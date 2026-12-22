@@ -347,6 +347,24 @@ mod tests {
         assert_eq!((task1.woken(), task2.woken()), (0, 1));
     }
 
+    /// Whoever takes the flag before the interrupt handler has to wake the receiver, the handler won't.
+    #[test]
+    fn taking_the_flag_wakes_the_receiver() {
+        let mut mem = [0u32; 0x400 / 4];
+        // SAFETY: the block covers every FDCAN register and outlives `regs`.
+        let regs = unsafe { crate::pac::fdcan::Fdcan::from_ptr(mem.as_mut_ptr().cast()) };
+        let ir = crate::pac::fdcan::regs::Ir(FIFO0.bits());
+        regs.ir().write_value(ir);
+        let state = crate::interrupt::State::new();
+        let instance = FdCanInstance::FdCan1;
+        let (task, waker) = Task::new();
+        rx_wakers(instance).fifos[0].register(&waker);
+        let taken = crate::interrupt::take_flags_of(regs, &state, instance, FIFO1);
+        assert_eq!((taken, task.woken()), (Interrupts::NONE, 0));
+        let taken = crate::interrupt::take_flags_of(regs, &state, instance, Interrupts::ALL);
+        assert_eq!((taken, task.woken()), (FIFO0, 1));
+    }
+
     #[test]
     fn a_waiting_frame_is_returned_at_once() {
         let wakers = RxWakers::new();
