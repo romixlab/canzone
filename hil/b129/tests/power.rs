@@ -63,6 +63,12 @@ mod tests {
         EXTI.fpr(0).read().line(RX_LINE)
     }
 
+    /// Resets all instances behind the driver's back.
+    fn reset_fdcan() {
+        RCC.apbrstr1().modify(|w| w.set_fdcanrst(true));
+        RCC.apbrstr1().modify(|w| w.set_fdcanrst(false));
+    }
+
     #[init]
     fn init() -> Board {
         Board::init()
@@ -95,10 +101,14 @@ mod tests {
 
     #[test]
     fn reset_during_sleep(mut board: Board) {
-        checks::reset_during_sleep(config(&mut board), || {
-            RCC.apbrstr1().modify(|w| w.set_fdcanrst(true));
-            RCC.apbrstr1().modify(|w| w.set_fdcanrst(false));
-        });
+        checks::reset_during_sleep(config(&mut board), reset_fdcan);
+    }
+
+    /// The divider is back after the reset.
+    #[test]
+    fn reset_during_sleep_on_the_divided_clock(mut board: Board) {
+        let can = checks::reset_during_sleep(divided(&mut board), reset_fdcan);
+        bit_timing::nominal_rates(can, &NOMINAL);
     }
 
     /// Frames take the time of the divided clock.

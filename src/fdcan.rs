@@ -157,6 +157,8 @@ pub enum Error {
     /// The instance was reset while it was in [SleepMode](crate::SleepMode), its registers lost their settings. Go on
     /// with [into_config_mode](FdCan::into_config_mode).
     RegistersReset,
+    /// The FDCAN was reset and lost its clock divider, which only FDCAN1 can restore: bring that to Config mode first.
+    ClockDividerLost,
     /// The message RAM layout has no TX FIFO (H7: `allocate_fifo_or_queue(0)`).
     NoTxFifo,
     /// A frame has a marker, but the message RAM layout has no TX event FIFO (H7: `allocate_tx_event_fifo_buffers(0)`).
@@ -367,8 +369,10 @@ impl FdCanInstances {
     ///
     /// The divider belongs to FDCAN1 and can only be written while FDCAN1 is in Config mode, so every instance must be
     /// present ([Error::MissingInstance]): set it before taking the first one, or put all of them back first. With the
-    /// `rcc` feature the FDCAN clock is enabled if it is off. The divider lasts until the FDCAN is reset, which
-    /// [take_enabled](Self::take_enabled) does after [disable](Self::disable): set it again then.
+    /// `rcc` feature the FDCAN clock is enabled if it is off. The divider lasts until [disable](Self::disable): the next
+    /// [take_enabled](Self::take_enabled) resets the FDCAN, so set it again then. After any other reset FDCAN1 restores it
+    /// when it enters Config mode from sleep or power-down, and the other instances fail with [Error::ClockDividerLost]
+    /// before that.
     ///
     /// - Bit timings count in the divided clock: give
     ///   [BitTimingCalculator](crate::bit_timing::BitTimingCalculator) the kernel clock divided by
@@ -422,6 +426,7 @@ impl FdCanInstances {
         // DSB for good measure
         cortex_m::asm::dsb();
         pac::rcc_fdcan::set_reset(self.rcc, false);
+        crate::power::forget_clock_divider();
 
         Ok(())
     }
@@ -623,17 +628,18 @@ impl FdCan<PoweredDownMode> {
         self.request_clock_stop(false);
         self.wait_clock_stop(false)?;
         self.enter_init_mode()?;
-        self.finish_power_up();
-        Ok(())
+        self.finish_power_up()
     }
 
     /// The last step into Config mode, with the protected registers open.
     #[inline]
-    pub(crate) fn finish_power_up(&mut self) {
+    pub(crate) fn finish_power_up(&mut self) -> Result<(), Error> {
+        crate::power::restore_clock_divider(self.can, self.instance)?;
         crate::stats::on_power_up(self.instance);
         // H7 zeroes the instance's region in `set_layout`, once it is known. Lite cores have a fixed one.
         #[cfg(not(feature = "h7"))]
         self.zero_msg_ram(crate::message_ram_layout::lite_region(self.instance));
+        Ok(())
     }
 
     /// Writes the clock divider, which belongs to FDCAN1, see [FdCanInstances::set_clock_divider]. Returns the driver
@@ -643,7 +649,7 @@ impl FdCan<PoweredDownMode> {
             Ok(can) => can,
             Err((e, can)) => return (Err(e), can),
         };
-        let written = crate::power::write_clock_divider(can.can, divider);
+        let written = crate::power::set_clock_divider(can.can, divider);
         match can.into_powered_down() {
             Ok(can) => (written, can),
             // INIT is set, so it is off the bus as in PoweredDownMode.

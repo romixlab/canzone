@@ -23,8 +23,12 @@
 //! [FdCanInstances::disable](crate::FdCanInstances) for that.
 //!
 //! **A reset or a power mode that loses the registers** (Standby, on H7 also of the D2 domain alone) ends the sleep:
-//! [FdCan::wake] returns [Error::RegistersReset]. Take [FdCan::into_config_mode] instead, which works from there too,
-//! and write the filters again if the message RAM lost its power as well.
+//! [FdCan::wake] returns [Error::RegistersReset]. Take [FdCan::into_config_mode] instead, which works from there too:
+//!
+//! - With a [clock divider](crate::FdCanInstances::set_clock_divider) FDCAN1 goes first, as only it can restore the
+//!   divider. The others fail with [Error::ClockDividerLost] until then.
+//! - On H7 it zeroes the instance's part of the message RAM, which may have lost its content: set all filters again.
+//!   After Standby of the D2 domain call `ram_errors::enable` again too, if you use it.
 //!
 //! # Wake-up by bus activity
 //!
@@ -55,7 +59,7 @@
 use crate::config::ClockDivider;
 #[cfg(feature = "asynchronous")]
 use crate::fdcan::PoweredDownMode;
-use crate::fdcan::{ConfigMode, Error, FdCan, Operating};
+use crate::fdcan::{ConfigMode, Error, FdCan, FdCanInstance, Operating};
 use crate::pac::fdcan::Fdcan;
 #[cfg(feature = "asynchronous")]
 use core::future::poll_fn;
@@ -64,7 +68,7 @@ use core::marker::PhantomData;
 use core::pin::{Pin, pin};
 #[cfg(feature = "asynchronous")]
 use core::task::Poll;
-use portable_atomic::Ordering;
+use portable_atomic::{AtomicU8, Ordering};
 
 /// The instance sleeps and returns to mode `M` with [FdCan::wake]. See [crate::power].
 pub struct SleepMode<M>(PhantomData<M>);
@@ -91,6 +95,18 @@ async fn until(
         Poll::Pending
     })
     .await
+}
+
+/// Whether a node with these CCCR.INIT and PSR.BO needs INIT cleared to run.
+///
+/// INIT is read first. A node on the bus may go bus-off at any time, which sets both: read in the other order, INIT
+/// could be from a bus-off that BO does not show yet.
+fn init_must_be_cleared(
+    init: impl FnOnce() -> bool,
+    bus_off: impl FnOnce() -> bool,
+    automatic_recovery: bool,
+) -> bool {
+    init() && (!bus_off() || automatic_recovery)
 }
 
 impl<M> FdCan<M> {
@@ -147,10 +163,16 @@ impl<M> FdCan<M> {
         self.state()
             .automatic_bus_off_recovery
             .store(automatic, Ordering::Release);
-        let psr = self.can.psr().read();
-        // The read resets the error codes, keep them for `protocol_status`.
-        self.state().latch_psr(psr.0);
-        self.can.cccr().read().init() && (automatic || !psr.bo())
+        init_must_be_cleared(
+            || self.can.cccr().read().init(),
+            || {
+                let psr = self.can.psr().read();
+                // The read resets the error codes, keep them for `protocol_status`.
+                self.state().latch_psr(psr.0);
+                psr.bo()
+            },
+            automatic,
+        )
     }
 
     fn resume(&mut self) -> Result<(), Error> {
@@ -166,12 +188,13 @@ impl<M: Operating> FdCan<M> {
     /// Puts the instance to sleep once every pending frame is sent and the bus is idle. See [crate::power].
     ///
     /// Waits up to [timeout_iterations_long](crate::config::FdCanConfig::timeout_iterations_long) checks. On
-    /// [Error::Timeout] the node goes on in its old mode. A node that is bus-off sleeps too.
+    /// [Error::Timeout] the node goes on in its old mode. A node that is bus-off can't send its pending frames, so it
+    /// may run into the timeout until they are cancelled.
     pub fn into_sleep(mut self) -> Result<FdCan<SleepMode<M>>, (Error, FdCan<M>)> {
         self.prepare_sleep();
         self.request_clock_stop(true);
         match self.wait_clock_stop(true) {
-            Ok(()) => Ok(self.into_mode()),
+            Ok(()) => Ok(self.asleep()),
             Err(e) => Err((self.stay_awake(e), self)),
         }
     }
@@ -184,7 +207,7 @@ impl<M: Operating> FdCan<M> {
     ) -> Result<FdCan<SleepMode<M>>, (Error, FdCan<M>)> {
         self.prepare_sleep();
         match self.clock_stop_async(true, pin!(give_up)).await {
-            Ok(()) => Ok(self.into_mode()),
+            Ok(()) => Ok(self.asleep()),
             Err(e) => Err((self.stay_awake(e), self)),
         }
     }
@@ -209,6 +232,12 @@ impl<M: Operating> FdCan<M> {
     fn prepare_sleep(&mut self) {
         self.pause_bus_off_recovery();
         self.settle();
+    }
+
+    /// The core has stopped. A reset during the sleep would clear TXBTO and TXBCF, so the outcomes are saved now.
+    fn asleep(self) -> FdCan<SleepMode<M>> {
+        crate::tx_completion::save_outcomes(self.can, self.instance);
+        self.into_mode()
     }
 
     /// Undoes a sleep request that failed with `error`. Returns the error for the caller.
@@ -279,9 +308,10 @@ impl<M: Operating> FdCan<SleepMode<M>> {
     }
 
     /// Leaves sleep for Config mode, also after a reset of the instance ([Error::RegistersReset]). The settings are
-    /// written again with the next mode, but after a reset the RX FIFOs are empty and pending frames are gone.
+    /// written again with the next mode, but after a reset the RX FIFOs are empty, pending frames are gone, and on H7
+    /// all filters are off.
     ///
-    /// On an error it still sleeps.
+    /// On an error it still sleeps: [Error::ClockDividerLost] if FDCAN1 has to come back first, see [crate::power].
     pub fn into_config_mode(mut self) -> Result<FdCan<ConfigMode>, (Error, Self)> {
         let was_reset = match self.check_asleep() {
             Ok(()) => false,
@@ -292,6 +322,7 @@ impl<M: Operating> FdCan<SleepMode<M>> {
         if let Err(e) = self
             .wait_clock_stop(false)
             .and_then(|()| self.enter_init_mode())
+            .and_then(|()| restore_clock_divider(self.can, self.instance))
         {
             // After a reset CSR must stay clear, it tells `wake` about the reset.
             let e = if was_reset { e } else { self.stay_asleep(e) };
@@ -301,6 +332,13 @@ impl<M: Operating> FdCan<SleepMode<M>> {
             crate::stats::on_power_up(self.instance);
         }
         self.clear_mode_bits();
+        // The RAM may have lost its power. `set_layout` would not zero it, as the layout is still the same.
+        #[cfg(feature = "h7")]
+        if was_reset {
+            let mut can = self.into_mode::<ConfigMode>();
+            can.rewrite_message_ram();
+            return Ok(can);
+        }
         Ok(self.into_mode())
     }
 
@@ -362,7 +400,9 @@ impl FdCan<PoweredDownMode> {
             return Err((e, self));
         }
         self.unlock_config();
-        self.finish_power_up();
+        if let Err(e) = self.finish_power_up() {
+            return Err((e, self));
+        }
         Ok(self.into_mode())
     }
 
@@ -376,11 +416,69 @@ impl FdCan<PoweredDownMode> {
     }
 }
 
+/// Code of the clock divider set last, to restore it after a reset. 0 is the undivided clock, as after a reset.
+static CLOCK_DIVIDER: AtomicU8 = AtomicU8::new(0);
+
+/// Sets the clock divider of all instances. `fdcan1` must be in Config mode.
+pub(crate) fn set_clock_divider(fdcan1: Fdcan, divider: ClockDivider) -> Result<(), Error> {
+    let code = divider as u8;
+    write_clock_divider(fdcan1, code)?;
+    CLOCK_DIVIDER.store(code, Ordering::Release);
+    Ok(())
+}
+
+/// The driver resets the FDCAN itself: the application sets the divider again.
+#[cfg(feature = "rcc")]
+pub(crate) fn forget_clock_divider() {
+    CLOCK_DIVIDER.store(0, Ordering::Release);
+}
+
+/// Makes sure that an instance that just entered Config mode runs on the divided clock, also after a reset.
+pub(crate) fn restore_clock_divider(can: Fdcan, instance: FdCanInstance) -> Result<(), Error> {
+    let code = CLOCK_DIVIDER.load(Ordering::Acquire);
+    if code == 0 {
+        return Ok(());
+    }
+    restore_divider(
+        instance,
+        || clock_divider_is(code),
+        || write_clock_divider(can, code),
+    )
+}
+
+/// Only FDCAN1 can write the divider. Another instance would run at a multiple of its bit rate without it.
+fn restore_divider(
+    instance: FdCanInstance,
+    is_set: impl FnOnce() -> bool,
+    write: impl FnOnce() -> Result<(), Error>,
+) -> Result<(), Error> {
+    if is_set() {
+        return Ok(());
+    }
+    match instance {
+        FdCanInstance::FdCan1 => write(),
+        _ => Err(Error::ClockDividerLost),
+    }
+}
+
+/// Whether the divider register holds `code`.
+#[cfg(not(feature = "h7"))]
+fn clock_divider_is(code: u8) -> bool {
+    FdCanInstance::FdCan1.regs().ckdiv().read().pdiv()
+        == crate::pac::fdcan::vals::Pdiv::from_bits(code)
+}
+
+/// Whether the clock calibration unit is bypassed and divides by `code`.
+#[cfg(feature = "h7")]
+fn clock_divider_is(code: u8) -> bool {
+    calibration_config().read() & (CDIV | BCC) == u32::from(code) << 16 | BCC
+}
+
 /// Writes the clock divider of all instances and checks that it was taken. `fdcan1` must be in Config mode.
 #[cfg(not(feature = "h7"))]
-pub(crate) fn write_clock_divider(fdcan1: Fdcan, divider: ClockDivider) -> Result<(), Error> {
+fn write_clock_divider(fdcan1: Fdcan, code: u8) -> Result<(), Error> {
     use crate::pac::fdcan::vals::Pdiv;
-    let pdiv = Pdiv::from_bits(divider as u8);
+    let pdiv = Pdiv::from_bits(code);
     fdcan1.ckdiv().modify(|w| w.set_pdiv(pdiv));
     if fdcan1.ckdiv().read().pdiv() != pdiv {
         return Err(Error::CoreCommunicationFailed);
@@ -388,14 +486,27 @@ pub(crate) fn write_clock_divider(fdcan1: Fdcan, divider: ClockDivider) -> Resul
     Ok(())
 }
 
+/// FDCAN_CCU_CCFG.CDIV
+#[cfg(feature = "h7")]
+const CDIV: u32 = 0xF << 16;
+/// FDCAN_CCU_CCFG.BCC
+#[cfg(feature = "h7")]
+const BCC: u32 = 1 << 6;
+
+/// FDCAN_CCU_CCFG. Use it only while an instance is in Config mode: then the FDCAN clock runs.
+#[cfg(feature = "h7")]
+fn calibration_config() -> crate::pac::common::Reg<u32, crate::pac::common::RW> {
+    /// The clock calibration unit is at 0x4000_A800, the register at offset 0x04.
+    const CCFG: *mut u32 = 0x4000_A804 as *mut u32;
+    // SAFETY: a register of the FDCAN block.
+    unsafe { crate::pac::common::Reg::from_ptr(CCFG) }
+}
+
 /// Writes the clock divider of all instances and checks that it was taken. FDCAN1 must be in Config mode, which opens
 /// the calibration unit too (RM0468 Rev 3 p. 2628).
 #[cfg(feature = "h7")]
-pub(crate) fn write_clock_divider(_fdcan1: Fdcan, divider: ClockDivider) -> Result<(), Error> {
-    /// FDCAN_CCU_CCFG: the clock calibration unit is at 0x4000_A800, the register at offset 0x04.
-    const CCFG: *mut u32 = 0x4000_A804 as *mut u32;
-    // SAFETY: a register of the FDCAN block, whose clock runs as FDCAN1 is in Config mode.
-    write_calibration_config(unsafe { crate::pac::common::Reg::from_ptr(CCFG) }, divider)
+fn write_clock_divider(_fdcan1: Fdcan, code: u8) -> Result<(), Error> {
+    write_calibration_config(calibration_config(), code)
 }
 
 /// The divider works only with the calibration bypassed (RM0468 Rev 3 p. 2628 to 2630, FDCAN_CCU_CCFG: CDIV 19:16,
@@ -403,13 +514,11 @@ pub(crate) fn write_clock_divider(_fdcan1: Fdcan, divider: ClockDivider) -> Resu
 #[cfg(feature = "h7")]
 fn write_calibration_config(
     ccfg: crate::pac::common::Reg<u32, crate::pac::common::RW>,
-    divider: ClockDivider,
+    code: u8,
 ) -> Result<(), Error> {
-    const CDIV: u32 = 0xF << 16;
-    const BCC: u32 = 1 << 6;
     /// Software reset of the unit.
     const SWR: u32 = 1 << 31;
-    let wanted = (divider as u32) << 16 | BCC;
+    let wanted = u32::from(code) << 16 | BCC;
     ccfg.write_value(ccfg.read() & !(CDIV | SWR) | wanted);
     if ccfg.read() & (CDIV | BCC) != wanted {
         return Err(Error::CoreCommunicationFailed);
@@ -422,9 +531,10 @@ mod tests {
     extern crate std;
 
     use super::*;
+    use crate::NormalOperationMode;
     use crate::config::FdCanConfig;
-    use crate::{FdCanInstance, NormalOperationMode};
-    use std::sync::{Mutex, MutexGuard, PoisonError};
+    use crate::tx_completion::test_lock::alone;
+    use core::cell::Cell;
 
     const INSTANCE: FdCanInstance = FdCanInstance::FdCan1;
     const CREL: usize = 0x00 / 4;
@@ -432,15 +542,10 @@ mod tests {
     const CCCR: usize = 0x18 / 4;
     const PSR: usize = 0x44 / 4;
     const INIT: u32 = 1;
+    const CCE: u32 = 1 << 1;
     const CSA: u32 = 1 << 3;
     const CSR: u32 = 1 << 4;
     const BUS_OFF: u32 = 1 << 7;
-
-    /// The tests look at the driver's state of [INSTANCE], so one runs at a time.
-    fn alone() -> MutexGuard<'static, ()> {
-        static LOCK: Mutex<()> = Mutex::new(());
-        LOCK.lock().unwrap_or_else(PoisonError::into_inner)
-    }
 
     /// Registers in RAM: the test plays the core.
     struct Core([u32; 0x400 / 4]);
@@ -591,9 +696,46 @@ mod tests {
 
         can.endn().modify(|w| w.0 = 0x8765_4321);
         core_writes(can, 0, CSA | CSR);
-        let (error, _sleeping) = failed(sleeping.wake());
+        let (error, sleeping) = failed(sleeping.wake());
         assert_eq!(error, Error::RegistersReset);
         assert_eq!(cccr(can), INIT);
+
+        done(sleeping.into_config_mode());
+        assert_eq!(cccr(can), INIT | CCE);
+    }
+
+    /// The node goes bus-off right after the first read: only the application may start its recovery.
+    #[test]
+    fn bus_off_between_the_reads() {
+        let bus_off = Cell::new(false);
+        let read = || bus_off.replace(true);
+        assert!(!init_must_be_cleared(read, read, false));
+
+        // Stopped by INIT, it can't go bus-off any more.
+        assert!(init_must_be_cleared(|| true, || false, false));
+        assert!(!init_must_be_cleared(|| true, || true, false));
+        assert!(init_must_be_cleared(|| true, || true, true));
+    }
+
+    /// After a reset FDCAN1 writes the divider again, and the others wait for it.
+    #[test]
+    fn divider_after_a_reset() {
+        let is_set = Cell::new(false);
+        let restore = |instance| {
+            restore_divider(
+                instance,
+                || is_set.get(),
+                || {
+                    is_set.set(true);
+                    Ok(())
+                },
+            )
+        };
+        assert_eq!(restore(FdCanInstance::FdCan2), Err(Error::ClockDividerLost));
+        assert!(!is_set.get());
+        assert_eq!(restore(FdCanInstance::FdCan1), Ok(()));
+        assert!(is_set.get());
+        assert_eq!(restore(FdCanInstance::FdCan2), Ok(()));
     }
 
     #[test]
@@ -633,7 +775,6 @@ mod tests {
     #[test]
     fn power_down_that_fails_stays_in_config_mode() {
         let _alone = alone();
-        const CCE: u32 = 1 << 1;
         let mut core = Core::new(INIT | CCE);
         let can = core.registers();
         let config: FdCan<ConfigMode> = driver(can, false);
@@ -665,7 +806,7 @@ mod tests {
         let mut core = Core::new(0);
         let can = core.registers();
         for divider in [ClockDivider::_30, ClockDivider::_2, ClockDivider::_1] {
-            assert_eq!(write_clock_divider(can, divider), Ok(()));
+            assert_eq!(write_clock_divider(can, divider as u8), Ok(()));
             assert_eq!(can.ckdiv().read().0, divider as u32);
         }
     }
@@ -679,7 +820,7 @@ mod tests {
             for divider in [ClockDivider::_30, ClockDivider::_2, ClockDivider::_1] {
                 // SAFETY: `ccfg` is aligned and outlives the register.
                 let register = unsafe { crate::pac::common::Reg::from_ptr(&raw mut ccfg) };
-                assert_eq!(write_calibration_config(register, divider), Ok(()));
+                assert_eq!(write_calibration_config(register, divider as u8), Ok(()));
                 assert_eq!(register.read(), others | 1 << 6 | (divider as u32) << 16);
             }
         }
@@ -688,7 +829,6 @@ mod tests {
     #[cfg(feature = "asynchronous")]
     mod asynchronous {
         use super::*;
-        use core::cell::Cell;
         use core::sync::atomic::AtomicUsize;
         use core::task::{Context, Waker};
         use std::sync::Arc;
