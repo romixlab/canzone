@@ -45,6 +45,7 @@ its relevance for analyzers vs. nodes, and its test coverage.
 |---|---|
 | `src/fdcan.rs` | Instances, clocks/reset, typestate modes, core check |
 | `src/config.rs` | `FdCanConfig`, bit timing, mode transitions, register application, `set_layout` |
+| `src/bit_timing.rs` | Const calculator: bit rate and sample point to nominal / data bit timing |
 | `src/message_ram_builder.rs` | Const typestate builder for the H7 message RAM layout |
 | `src/message_ram_layout.rs` | `MessageRamLayout`, element accessors, `TxBufferIdx` |
 | `src/tx_rx.rs` | Transmit / receive (RX is mostly commented-out code to port) |
@@ -56,6 +57,7 @@ its relevance for analyzers vs. nodes, and its test coverage.
 | `tools/gen-pac/` | Rust generator for `src/pac` from a pinned stm32-metapac (own `Cargo.lock`, `-- --check` to verify) |
 | `hil/<board>/` | HIL test crates (embedded-test + probe-rs), own `Cargo.lock`, toolchain and `.cargo/config.toml`. Run with `cargo test` from the crate directory |
 | `hil/common/`, `hil/timestamps/` | Frame set and timestamp checks shared by the HIL crates |
+| `hil/bit_timing.rs` | Bit timing checks, included by the `bit_timing` test of each HIL crate |
 | `examples/h7_embassy/` | Separate crate (own `Cargo.lock`, toolchain and `.cargo/config.toml`) for STM32H725IG |
 
 ## Building

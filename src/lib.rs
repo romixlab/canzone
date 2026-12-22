@@ -1,5 +1,6 @@
 #![no_std]
 
+pub mod bit_timing;
 pub mod config;
 #[cfg(feature = "h7")]
 pub mod message_ram_builder;
@@ -21,6 +22,10 @@ pub mod timestamp;
 pub mod tx_event;
 pub mod tx_rx;
 
+pub use bit_timing::{
+    BitRate, BitTimingCalculator, BitTimingTarget, BitTimingTolerance, DelayCompensation,
+    FdBitTiming,
+};
 pub use config::{BitTimingError, DataBitTiming, NominalBitTiming, TransceiverDelayCompensation};
 pub use fdcan::{
     BusMonitoringMode, ConfigMode, Error, ExternalLoopbackMode, FdCan, FdCanInstance,
