@@ -16,6 +16,10 @@ defmt = { version = "1.1", optional = true }
 # the commit, so firmware that takes exact_units by git elsewhere too (bedrock_can, wire_weaver) builds one exact_units
 exact_units = { version = "0.1.0", git = "https://github.com/romixlab/exact_units", default-features = false, features = ["information"] }
 
+[dev-dependencies]
+# The critical section of embassy-sync's wakers in host tests
+critical-section = { version = "1.2", features = ["std"] }
+
 [features]
 default = ["defmt", "rcc"]
 g0 = []

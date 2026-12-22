@@ -12,6 +12,7 @@ All notable changes to this crate are recorded here, newest first. The format fo
 - TX events: a frame with a `marker` returns its start time through `take_tx_event` or `TxEventReader`. (X5, S3)
 - `FdCan::tx_event_capacity`: how many TX events the controller holds, 0 on H7 without an event FIFO. (X5)
 - Dedicated RX buffers on H7: `set_rx_buffer_filter` stores an ID in a buffer, `receive_buffer` takes the frame. (Y2)
+- Async receive: `RxFifoReceiver` and, on H7, `RxBufferReceiver` wait for frames while the `FdCan` sends. (Y3)
 
 ### Changed
 

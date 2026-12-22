@@ -17,8 +17,8 @@ test *flags:
 
 # Host tests of each chip, then the generated registers against their generator
 test-all:
-    cargo test --features h7
-    cargo test --features g0
+    cargo test --features h7,asynchronous
+    cargo test --features g0,asynchronous
     cargo run --manifest-path tools/gen-pac/Cargo.toml -- --check
 
 # The G0 library alone does not build for thumbv6m yet (FEATURES.md P2); `just mcu` builds it there as the B129
@@ -26,7 +26,7 @@ test-all:
 # Format check and clippy without warnings, host and H7
 lint:
     cargo fmt --all --check
-    cargo clippy --all-targets --features h7 -- -D warnings
+    cargo clippy --all-targets --features h7,asynchronous -- -D warnings
     cargo clippy --all-targets --features g0 -- -D warnings
     cargo clippy --target thumbv7em-none-eabihf --features h7,embassy -- -D warnings
     cargo clippy --target thumbv7em-none-eabihf --no-default-features --features h7 -- -D warnings

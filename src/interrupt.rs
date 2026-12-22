@@ -415,6 +415,8 @@ pub fn on_interrupt(instance: FdCanInstance, line: InterruptLine) {
 
     state.events.fetch_or(flags, Ordering::AcqRel);
     #[cfg(feature = "asynchronous")]
+    crate::asynchronous::on_flags(instance, Interrupts(flags));
+    #[cfg(feature = "asynchronous")]
     state.waker.wake();
 }
 
@@ -425,6 +427,9 @@ pub(crate) fn take_flags(instance: FdCanInstance, which: Interrupts) -> Interrup
     let ir = regs.ir().read().0 & mask;
     if ir != 0 {
         regs.ir().write_value(Ir(ir));
+        // The interrupt handler no longer sees these flags, so it can't wake their waiters.
+        #[cfg(feature = "asynchronous")]
+        crate::asynchronous::on_flags(instance, Interrupts(ir));
     }
     Interrupts(ir | state(instance).take_events(mask))
 }

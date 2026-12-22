@@ -46,6 +46,7 @@ version = "0.3.0"
 dependencies = [
  "bitfield-struct",
  "cortex-m",
+ "critical-section",
  "defmt",
  "embassy-sync",
  "exact_units",

@@ -23,6 +23,10 @@ pub mod timestamp;
 pub mod tx_event;
 pub mod tx_rx;
 
+#[cfg(all(feature = "asynchronous", feature = "h7"))]
+pub use asynchronous::RxBufferReceiver;
+#[cfg(feature = "asynchronous")]
+pub use asynchronous::RxFifoReceiver;
 pub use config::{BitTimingError, DataBitTiming, NominalBitTiming, TransceiverDelayCompensation};
 pub use fdcan::{
     BusMonitoringMode, ConfigMode, Error, ExternalLoopbackMode, FdCan, FdCanInstance,
