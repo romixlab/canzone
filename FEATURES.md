@@ -202,15 +202,15 @@ To do:
 | T2 | Transceiver delay compensation (TDCR, DBTP.TDC) | 🟡 Partial | ○ | ● | H | `TransceiverDelayCompensation` (offset TDCO, filter window TDCF, 0..=127 mtq; `at_sample_point` helper) via `DataBitTiming::with_tdc`, rejected for data prescaler > 2. Writes DBTP.TDC and TDCR. Not verified on hardware: needs FD + BRS at ≥ 2 Mbit/s through real transceivers (Q5/Q6); check TDCV readback. |
 | T3 | Predefined timing sets (consts per kernel clock / bitrate) | ⬜ Not started | ○ | ○ | – | |
 | T4 | Bitrate → timing calculator | 💭 Idea | ○ | ○ | – | |
-| T5 | Dynamic reconfiguration (e.g. auto-baud on analyzers) | 🟡 Partial | ● | ○ | – | Setters exist in ConfigMode and `apply_config` now applies TDC. M6 is done (`into_config_mode`); still open: `apply_config` doesn't apply timestamp / clock divider. |
+| T5 | Dynamic reconfiguration (e.g. auto-baud on analyzers) | 🟡 Partial | ● | ○ | – | Setters exist in ConfigMode and `apply_config` now applies TDC. M6 is done (`into_config_mode`); still open: `apply_config` doesn't apply the clock divider (M7). |
 | T6 | Non-ISO mode, edge filtering, FD enable / BRS enable | ✅ Done | ○ | ○ | – | |
 
 ## 10. Timestamping
 
 | ID | Feature | Status | An | No | Tests | Notes |
 |---|---|---|---|---|---|---|
-| S1 | Timestamp counter source + prescaler (TSCC) | 🔴 Broken | ● | ○ | – | `set_timestamp_counter_source` is never called from `apply_config`. Prescaler writes the divisor instead of divisor − 1 (embassy fixed the same bugs in #7125). |
-| S2 | External timer timestamping (required for CAN FD) | ⬜ Not started | ● | ○ | – | The embassy fork only does peripheral-clock timestamps. Check per chip which timer (TIM3 / TTCAN TSU). |
+| S1 | Timestamp counter source + prescaler (TSCC) | 🟡 Partial | ● | ○ | H | Applied with the rest of the config; TCP holds the prescaler minus 1. The internal counter counts nominal bit times, of no use with CAN FD. Needs HIL. |
+| S2 | External timer timestamping (required for CAN FD) | 🟡 Partial | ● | ○ | H | `TimestampSource::FromTIM3` (TSCC.TSS = 10, `tim3_cnt[0:15]`); the firmware starts TIM3. Captured at the start of frame, RX and TX (RM0444 Rev 6, RM0468 Rev 3 p. 2572 and 2573). No timestamp erratum in ES0548 Rev 4 and ES0491 Rev 9. H7: RM0468 names a timestamp input only for FDCAN1 (`fdcan1_ts`, Table 499), so FDCAN2 and FDCAN3 are untested. Needs HIL. |
 | S3 | Raw RX / TX-event timestamps exposed to users | ⬜ Not started | ● | ○ | – | Depends on Y1 / X5. TSCE is always disabled in TX elements. |
 | S4 | Timestamp counter read (TSCV) / wrap handling | ⬜ Not started | ● | ○ | – | |
 

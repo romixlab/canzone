@@ -7,6 +7,7 @@ use crate::fdcan::{ConfigMode, FdCan, InternalLoopbackMode, LoopbackMode};
 use crate::interrupt::Interrupts;
 #[cfg(feature = "h7")]
 use crate::message_ram_layout::MessageRamLayout;
+use crate::pac::fdcan::regs::Tscc;
 use portable_atomic::Ordering;
 
 /// Why a [NominalBitTiming] or [DataBitTiming] was rejected.
@@ -329,8 +330,8 @@ pub enum ClockDivider {
     _30 = 0b1111,
 }
 
-/// Prescaler of the Timestamp counter
-#[derive(Clone, Copy, Debug)]
+/// Prescaler of the internal timestamp counter, in nominal bit times per tick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum TimestampPrescaler {
     /// 1
@@ -367,18 +368,32 @@ pub enum TimestampPrescaler {
     _16 = 16,
 }
 
-/// Selects the source of the Timestamp counter.
-/// With CAN FD an external counter is required for timestamp generation (TSS = “10”) (Bosch MCAN: page 24)
-#[derive(Clone, Copy, Debug)]
+/// Source of the 16-bit timestamp counter (TSCC), captured at the start of every frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum TimestampSource {
-    /// The Timestamp counter is disabled
+    /// No timestamps: the counter stays 0.
     None,
-    /// Using the FdCan input clock as the Timstamp counter's source,
-    /// and using a specific prescaler
+    /// The controller's own counter, in nominal bit times multiplied by the prescaler. Of no use with CAN FD, where
+    /// the bit time changes inside a frame (Bosch M_CAN user manual, "Timestamp Counter Configuration").
     Prescaler(TimestampPrescaler),
-    /// Using TIM3 as a source
+    /// The count of TIM3 (`tim3_cnt[0:15]`). The firmware starts TIM3 free-running over all 16 bits, e.g. at 1 MHz.
+    ///
+    /// On the H7 the reference manual names a timestamp input only for FDCAN1 (RM0468 Table 499); FDCAN2 and FDCAN3
+    /// are untested.
     FromTIM3,
+}
+
+impl TimestampSource {
+    /// The TSCC value. TCP holds the prescaler minus 1 (RM0444 and RM0468, FDCAN_TSCC).
+    const fn tscc(self) -> Tscc {
+        let (tcp, tss) = match self {
+            TimestampSource::None => (0, 0b00),
+            TimestampSource::Prescaler(p) => (p as u32 - 1, 0b01),
+            TimestampSource::FromTIM3 => (0, 0b10),
+        };
+        Tscc(tcp << 16 | tss)
+    }
 }
 
 /// How to handle frames in the global filter
@@ -766,6 +781,7 @@ impl FdCan<ConfigMode> {
         self.set_edge_filtering(config.edge_filtering);
         self.set_protocol_exception_handling(config.protocol_exception_handling);
         self.set_global_filter(config.global_filter);
+        self.set_timestamp_counter_source(config.timestamp_source);
         #[cfg(feature = "h7")]
         self.set_layout(config.layout)?;
         #[cfg(not(feature = "h7"))]
@@ -878,22 +894,10 @@ impl FdCan<ConfigMode> {
         self.config.protocol_exception_handling = enabled;
     }
 
-    /// Configures and resets the timestamp counter
+    /// Selects the timestamp counter. See [TimestampSource].
     #[inline]
     pub fn set_timestamp_counter_source(&mut self, select: TimestampSource) {
-        let (tcp, tss) = match select {
-            TimestampSource::None => (0, 0b00),
-            TimestampSource::Prescaler(p) => (p as u8, 0b01),
-            TimestampSource::FromTIM3 => (0, 0b10),
-        };
-        self.can.tscc().write(|w| {
-            w.set_tcp(tcp);
-            #[cfg(feature = "h7")]
-            w.set_tss(tss);
-            #[cfg(not(feature = "h7"))]
-            w.set_tss(crate::pac::fdcan::vals::Tss::from_bits(tss));
-        });
-
+        self.can.tscc().write_value(select.tscc());
         self.config.timestamp_source = select;
     }
 
@@ -995,6 +999,35 @@ impl FdCan<ConfigMode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// TSS bits 1:0, TCP bits 19:16 (RM0444 and RM0468, FDCAN_TSCC).
+    #[test]
+    fn timestamp_source_encoding() {
+        assert_eq!(TimestampSource::None.tscc().0, 0);
+        assert_eq!(TimestampSource::FromTIM3.tscc().0, 0b10);
+        let prescaled = |p| TimestampSource::Prescaler(p).tscc().0;
+        assert_eq!(prescaled(TimestampPrescaler::_1), 0b01);
+        assert_eq!(prescaled(TimestampPrescaler::_2), 1 << 16 | 0b01);
+        assert_eq!(prescaled(TimestampPrescaler::_16), 15 << 16 | 0b01);
+    }
+
+    /// `apply_config` on a register block in RAM writes TSCC (0x20).
+    #[test]
+    fn apply_config_writes_timestamp_source() {
+        let mut regs = [0u32; 0x400 / 4];
+        // SAFETY: the block covers every FDCAN register and outlives `can`.
+        let registers = unsafe { crate::pac::fdcan::Fdcan::from_ptr(regs.as_mut_ptr().cast()) };
+        let mut can = FdCan::<ConfigMode> {
+            can: registers,
+            instance: crate::FdCanInstance::FdCan2,
+            config: FdCanConfig::default(),
+            _mode: core::marker::PhantomData,
+        };
+        let config = FdCanConfig::default().set_timestamp_source(TimestampSource::FromTIM3);
+        assert_eq!(can.apply_config(config), Ok(()));
+        assert_eq!(can.can.tscc().read().0, 0b10);
+        assert_eq!(can.config.timestamp_source, TimestampSource::FromTIM3);
+    }
 
     #[test]
     fn nominal_ranges() {

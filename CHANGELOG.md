@@ -6,6 +6,10 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 ## [Unreleased]
 
+### Fixed
+
+- The configured timestamp source is applied, and the prescaler divides by its value instead of one more. (S1, S2)
+
 ## [0.3.0] - 2026-12-22
 
 ### Added
