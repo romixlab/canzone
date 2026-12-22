@@ -25,6 +25,7 @@ All notable changes to this crate are recorded here, newest first. The format fo
 - Overwrite mode: a read paused before its acknowledge no longer empties the RX FIFO without an error. (Y5)
 - Dedicated RX buffers on H7: `set_rx_buffer_filter` stores an ID in a buffer, `receive_buffer` takes the frame. (Y2)
 - Async receive: `RxFifoReceiver` and, on H7, `RxBufferReceiver` wait for frames while the `FdCan` sends. (Y3)
+- HIL ID sweep: every standard ID and 135 extended ones, with and without filters, in loopback and between two boards. (Y7)
 
 ### Changed
 

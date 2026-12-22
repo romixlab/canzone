@@ -24,6 +24,7 @@ test-all:
     cargo test --features g0,stats
     cargo test --features h7,asynchronous
     cargo test --features g0,asynchronous
+    cargo test --manifest-path hil/common/Cargo.toml
     cargo run --manifest-path tools/gen-pac/Cargo.toml -- --check
 
 # The G0 library alone does not build for thumbv6m yet (FEATURES.md P2); `just mcu` builds it there as the B129
