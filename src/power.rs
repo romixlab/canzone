@@ -53,7 +53,9 @@
 //! with `give_up`.
 
 use crate::config::ClockDivider;
-use crate::fdcan::{ConfigMode, Error, FdCan, Operating, PoweredDownMode};
+#[cfg(feature = "asynchronous")]
+use crate::fdcan::PoweredDownMode;
+use crate::fdcan::{ConfigMode, Error, FdCan, Operating};
 use crate::pac::fdcan::Fdcan;
 #[cfg(feature = "asynchronous")]
 use core::future::poll_fn;
