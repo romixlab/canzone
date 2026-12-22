@@ -20,6 +20,8 @@ fn SysTick() {
     const STOPPED: u32 = 0b110;
     // SAFETY: only stops the timer, which the test starts again after this handler ran.
     unsafe { (*cortex_m::peripheral::SYST::PTR).csr.write(STOPPED) };
+    // A short period may have ended again before the timer stopped.
+    cortex_m::peripheral::SCB::clear_pendst();
     cortex_m::interrupt::free(|cs| {
         if let Some(receiver) = FROM_INTERRUPT.borrow(cs).borrow_mut().as_mut() {
             let frame = defmt::unwrap!(receiver.try_receive(&mut [0; 8]));
