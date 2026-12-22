@@ -140,6 +140,32 @@ pub mod regs {
         pub fn set_hseon(&mut self, val: bool) {
             self.0 = (self.0 & !(0x01 << 16usize)) | (((val as u32) & 0x01) << 16usize);
         }
+        ///HSE clock ready flag
+        #[inline(always)]
+        pub const fn hserdy(&self) -> bool {
+            let val = (self.0 >> 17usize) & 0x01;
+            val != 0
+        }
+        ///HSE clock ready flag
+        #[inline(always)]
+        pub fn set_hserdy(&mut self, val: bool) {
+            self.0 = (self.0 & !(0x01 << 17usize)) | (((val as u32) & 0x01) << 17usize);
+        }
+        ///PLL1 clock ready flag
+        #[inline(always)]
+        pub const fn pllrdy(&self, n: usize) -> bool {
+            assert!(n < 3usize);
+            let offs = 25usize + n * 2usize;
+            let val = (self.0 >> offs) & 0x01;
+            val != 0
+        }
+        ///PLL1 clock ready flag
+        #[inline(always)]
+        pub fn set_pllrdy(&mut self, n: usize, val: bool) {
+            assert!(n < 3usize);
+            let offs = 25usize + n * 2usize;
+            self.0 = (self.0 & !(0x01 << offs)) | (((val as u32) & 0x01) << offs);
+        }
     }
     impl Default for Cr {
         #[inline(always)]
@@ -149,13 +175,24 @@ pub mod regs {
     }
     impl core::fmt::Debug for Cr {
         fn fmt(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
-            f.debug_struct("Cr").field("hseon", &self.hseon()).finish()
+            f.debug_struct("Cr")
+                .field("hseon", &self.hseon())
+                .field("hserdy", &self.hserdy())
+                .field("pllrdy[0]", &self.pllrdy(0usize))
+                .field("pllrdy[1]", &self.pllrdy(1usize))
+                .field("pllrdy[2]", &self.pllrdy(2usize))
+                .finish()
         }
     }
     #[cfg(feature = "defmt")]
     impl defmt::Format for Cr {
         fn format(&self, f: defmt::Formatter) {
-            defmt::write!(f, "Cr {{ hseon: {=bool:?} }}", self.hseon())
+            defmt::write!(
+                f,
+                "Cr {{ hseon: {=bool:?}, hserdy: {=bool:?}, pllrdy[0]: {=bool:?}, pllrdy[1]: {=bool:?}, pllrdy[2]: {=bool:?} }}",
+                self.hseon(), self.hserdy(), self.pllrdy(0usize), self.pllrdy(1usize),
+                self.pllrdy(2usize)
+            )
         }
     }
     ///RCC Domain 2 Kernel Clock Configuration Register
