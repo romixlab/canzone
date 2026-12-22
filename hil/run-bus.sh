@@ -37,21 +37,34 @@ run() { # board test log, of the test binary $suite
   (cd "$1" && cargo test --test "${suite:-bus}" -q -- "$2") >"bus-logs/$3.log" 2>&1
 }
 
+# Ends the receiver with cargo and probe-rs, which would keep the probe. It runs in a process group of its own.
+rx=
+stop_receiver() {
+  [ -n "$rx" ] || return 0
+  kill -- "-$rx" 2>/dev/null
+  wait "$rx" 2>/dev/null
+  rx=
+}
+trap stop_receiver EXIT
+
 # $1 scenario, $2 receiver board, $3 receiver test, $4 sender board, $5 sender test, $6 optional second sender
 # test (the board is reset in between, the receiver keeps listening)
 scenario() {
   echo "== $1"
   reset_boards
-  run "$2" "$3" "$1.rx" & rx=$!
+  rm -f "bus-logs/$1.rx.log" # RX READY of an earlier run would start the sender too early
+  set -m # a process group for the receiver, see stop_receiver
+  run "$2" "$3" "$1.rx" </dev/null & rx=$!
+  set +m
   # The sender may only start once the receiver is flashed and listening, or it gives up before anyone ACKs.
   for _ in $(seq 120); do grep -q "RX READY" "bus-logs/$1.rx.log" 2>/dev/null && break; sleep 0.5; done
-  grep -q "RX READY" "bus-logs/$1.rx.log" || { echo "FAIL $1: receiver never became ready"; kill $rx 2>/dev/null; failed=1; return; }
+  grep -q "RX READY" "bus-logs/$1.rx.log" || { echo "FAIL $1: receiver never became ready"; stop_receiver; failed=1; return; }
   run "$4" "$5" "$1.tx"; tx=$?
   if [ -n "${6:-}" ]; then
     probe-rs reset --chip STM32G0B1CEUx --probe "$B129_PROBE" >/dev/null 2>&1
     run "$4" "$6" "$1.tx2"; tx2=$?; [ $tx -eq 0 ] && tx=$tx2
   fi
-  wait $rx; rxs=$?
+  wait $rx; rxs=$?; rx=
   if [ $tx -eq 0 ] && [ $rxs -eq 0 ]; then echo "PASS $1"; else echo "FAIL $1 (sender $tx, receiver $rxs), see hil/bus-logs/$1.*.log"; failed=1; fi
 }
 
