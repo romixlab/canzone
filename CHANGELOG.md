@@ -10,6 +10,7 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 - `FdCan::timestamp_counter` reads TSCV, and `TimestampExtender` extends 16-bit stamps over the counter's wrap. (S4)
 - TX events: a frame with a `marker` returns its start time through `take_tx_event` or `TxEventReader`. (X5, S3)
+- `FdCan::tx_event_capacity`: how many TX events the controller holds, 0 on H7 without an event FIFO. (X5)
 
 ### Changed
 

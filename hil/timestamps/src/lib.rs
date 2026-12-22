@@ -171,6 +171,7 @@ pub fn no_event_without_a_marker(can: &mut Can) {
 
 /// A full FIFO keeps its events and flags the one that found no room.
 pub fn full_fifo_loses_the_newest_event(can: &mut Can) {
+    defmt::assert_eq!(can.tx_event_capacity(), TX_EVENTS);
     for marker in 0..=TX_EVENTS {
         defmt::assert!(!can.take_tx_event_lost());
         defmt::unwrap!(can.transmit(marked(TxFrameHeader::classic(id()), marker), &[marker]));

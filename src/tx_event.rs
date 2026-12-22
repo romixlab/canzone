@@ -135,6 +135,15 @@ impl<M> FdCan<M> {
         }
     }
 
+    /// How many events the TX event FIFO holds: 3 on the lite cores, on H7 what the layout gave it. With 0 a frame
+    /// with a marker is refused ([Error::NoTxEventFifo]).
+    pub fn tx_event_capacity(&self) -> u8 {
+        #[cfg(feature = "h7")]
+        return self.config.layout.tx_event_fifo_len;
+        #[cfg(not(feature = "h7"))]
+        crate::message_ram_layout::lite::TX_EVENT_ELEMENTS
+    }
+
     /// See [TxEventReader::take].
     pub fn take_tx_event(&mut self) -> Result<Option<TxEvent>, Error> {
         self.tx_event_reader().take()
