@@ -38,6 +38,10 @@ harness = false
 name = "timestamps"
 harness = false
 
+[[test]]
+name = "bit_timing"
+harness = false
+
 [dependencies]
 hil-common = { path = "../common" }
 hil-timestamps = { path = "../timestamps" }
