@@ -130,9 +130,9 @@ pub fn overwrite_keeps_the_newest(can: &mut Can, elements: u8) -> bool {
 ///
 /// Repeats by hand what the driver does when a read is paused right before its acknowledge: it looks at a full FIFO and
 /// picks the second-oldest element, then 0 to 3 frames overwrite, then it acknowledges that element. After 2 of them
-/// the new get index equals the put index, which stands for a full FIFO or for an empty one: the reference manuals don't
-/// say which. The log tells, for every number of frames. Asserted is only what the manuals promise, and that the FIFO
-/// still receives afterwards.
+/// the new get index equals the put index, which stands for a full FIFO or for an empty one: the reference manuals
+/// don't say which. The log tells, for every number of frames. Asserted is only what the manuals promise, and that the
+/// FIFO still receives afterwards.
 pub fn overwrite_and_late_acknowledge(can: &mut Can, regs: Fdcan, elements: u8) {
     let status = regs.rxfs(FIFO_NR);
     for late in 0..=3 {
