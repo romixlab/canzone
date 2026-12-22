@@ -805,7 +805,12 @@ mod tests {
         core_ends(can, 1, true, false);
         let not_taken = request(can, buffer(instance, 2)).expect("buffer is free");
 
-        on_config_mode(can, instance);
+        #[cfg(feature = "asynchronous")]
+        let mut finish = crate::asynchronous::unless_reset(crate::asynchronous::resets(instance));
+        assert!(driver(can, instance).into_config_mode().is_ok());
+        // The receivers learn of it too (Y3).
+        #[cfg(feature = "asynchronous")]
+        assert!(!finish(&|| panic!("acknowledged after a reset")));
         assert_eq!(pending.outcome_in(can), Ok(Some(TxOutcome::Dropped)));
         assert_eq!(sent.outcome_in(can), Ok(Some(TxOutcome::Sent)));
         assert_eq!(not_taken.outcome_in(can), Ok(Some(TxOutcome::Dropped)));

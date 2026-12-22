@@ -17,6 +17,10 @@
 //! **Cancel-safe.** A frame leaves the hardware in the same poll that returns it. Dropping a waiting future, e.g. in
 //! `select`, loses no frame.
 //!
+//! **Config mode.** Code of higher priority may enter Config mode or apply another layout while a receiver copies a
+//! frame. The receiver notices, drops the copy and looks again, so it returns no frame that was reset half-way. `buf`
+//! may hold parts of the dropped one.
+//!
 //! **Two waiters.** Each FIFO, and all dedicated buffers of an instance together, have one waker. The three sources of
 //! an instance don't disturb each other, in one task or in several. Two receivers of the *same* source do: the task
 //! that waited last replaces the waker of the other, which is **not woken any more** and waits until something else
@@ -35,7 +39,9 @@ use crate::tx_rx::take_fifo_frame;
 use crate::{Error, RxFrameHeader};
 use core::future::poll_fn;
 use core::task::Poll;
+use embassy_sync::blocking_mutex::raw::{CriticalSectionRawMutex, RawMutex};
 use embassy_sync::waitqueue::AtomicWaker;
+use portable_atomic::{AtomicU32, Ordering};
 
 /// The tasks waiting for received frames of one instance.
 struct RxWakers {
@@ -82,6 +88,38 @@ pub(crate) fn on_flags(instance: FdCanInstance, flags: Interrupts) {
     rx_wakers(instance).wake(flags);
 }
 
+/// How often the received frames of each instance were reset, see [on_reset].
+static RESETS: [AtomicU32; FdCanInstance::COUNT] =
+    [const { AtomicU32::new(0) }; FdCanInstance::COUNT];
+
+/// Tells the receivers of `instance` that Config mode resets the RX FIFOs (CCCR.CCE, RM0468 Rev 3 p. 2508), or that the
+/// elements move in the message RAM. Call it before that happens.
+pub(crate) fn on_reset(instance: FdCanInstance) {
+    resets(instance).fetch_add(1, Ordering::AcqRel);
+}
+
+pub(crate) fn resets(instance: FdCanInstance) -> &'static AtomicU32 {
+    &RESETS[instance as usize]
+}
+
+/// The `finish` of [take_fifo_frame] for a take that starts now: acknowledges the frame unless `resets` moved since the
+/// element was looked up.
+pub(crate) fn unless_reset(resets: &AtomicU32) -> impl FnMut(&dyn Fn()) -> bool {
+    let mut seen = resets.load(Ordering::Acquire);
+    move |acknowledge: &dyn Fn()| {
+        // No reset between the check and the acknowledge: that would free a frame nobody has read.
+        CriticalSectionRawMutex::new().lock(|| {
+            let now = resets.load(Ordering::Acquire);
+            let unchanged = now == seen;
+            seen = now;
+            if unchanged {
+                acknowledge();
+            }
+            unchanged
+        })
+    }
+}
+
 /// Waits until `take` returns a frame or an error, trying again each time `waker` is woken.
 async fn receive_with<T>(
     waker: &AtomicWaker,
@@ -120,9 +158,9 @@ impl RxFifoReceiver {
     /// Like [FdCan::receive_fifo]: takes the oldest frame, `None` if there is none.
     pub fn try_receive(&mut self, buf: &mut [u8]) -> Result<Option<(RxFrameHeader, usize)>, Error> {
         let (instance, fifo) = (self.instance, self.fifo);
-        take_fifo_frame(instance, instance.regs(), fifo, |idx| {
-            read_rx_fifo_element(instance, fifo, idx, buf)
-        })
+        let read = |idx| read_rx_fifo_element(instance, fifo, idx, buf);
+        let finish = unless_reset(resets(instance));
+        take_fifo_frame(instance, instance.regs(), fifo, read, finish)
     }
 }
 
@@ -176,9 +214,10 @@ impl RxBufferReceiver {
         buf: &mut [u8],
     ) -> Result<Option<(RxFrameHeader, usize)>, Error> {
         let (instance, count) = (self.instance, self.count);
-        crate::rx_buffer::take_frame(instance, instance.regs(), buffer, count, || {
-            crate::message_ram_layout::read_rx_buffer_element(instance, count, buffer, buf)
-        })
+        let read =
+            || crate::message_ram_layout::read_rx_buffer_element(instance, count, buffer, buf);
+        let finish = unless_reset(resets(instance));
+        crate::rx_buffer::take_frame(instance, instance.regs(), buffer, count, read, finish)
     }
 
     /// Takes the frame in the lowest-numbered buffer that holds one, `None` if all are empty.
@@ -269,10 +308,13 @@ mod tests {
     extern crate std;
 
     use super::*;
+    use crate::pac::fdcan::Fdcan;
+    use crate::pac::fdcan::regs::{Rxfa, Rxfs};
+    use crate::pac::message_ram::{RxElementR0, RxElementR1};
     use core::cell::Cell;
     use core::future::Future;
     use core::pin::{Pin, pin};
-    use core::sync::atomic::{AtomicUsize, Ordering};
+    use core::sync::atomic::AtomicUsize;
     use core::task::{Context, Waker};
     use std::sync::Arc;
     use std::task::Wake;
@@ -399,6 +441,102 @@ mod tests {
         }
         let future = pin!(receive_with(&wakers.fifos[0], || Ok(frame.take())));
         assert_eq!(poll(future, &waker), Poll::Ready(Ok(7)));
+    }
+
+    type Block = [u32; 0x400 / 4];
+
+    fn registers(block: &mut Block) -> Fdcan {
+        // SAFETY: the block covers every FDCAN register, and each test keeps it until its end.
+        unsafe { Fdcan::from_ptr(block.as_mut_ptr().cast()) }
+    }
+
+    /// The status of an RX FIFO with `level` frames, the oldest in element `get`.
+    fn status(level: u8, get: u8) -> Rxfs {
+        let mut status = Rxfs(0);
+        status.set_ffl(level);
+        status.set_fgi(get);
+        status
+    }
+
+    /// An element with 8 data bytes and `timestamp`.
+    fn element(timestamp: u16) -> (RxElementR0, RxElementR1, u8, bool) {
+        let r1 = RxElementR1::from_bits(8 << 16 | u32::from(timestamp));
+        (RxElementR0::from_bits(0), r1, 8, false)
+    }
+
+    /// Never a valid acknowledge index: shows that RXFnA was not written.
+    const UNTOUCHED: u32 = 0xFFFF_FFFF;
+
+    /// Config mode comes and goes during the read and leaves the FIFO empty: no frame, nothing to acknowledge. An error
+    /// of that read does not count either.
+    #[test]
+    fn a_fifo_reset_during_the_read_returns_nothing() {
+        for failed in [false, true] {
+            let mut block = [0; 0x400 / 4];
+            let can = registers(&mut block);
+            can.rxfs(0).write_value(status(1, 2));
+            can.rxfa(0).write_value(Rxfa(UNTOUCHED));
+            let resets = AtomicU32::new(u32::MAX);
+            let read = |_| {
+                resets.fetch_add(1, Ordering::Relaxed);
+                can.rxfs(0).write_value(status(0, 0));
+                if failed {
+                    Err(Error::BufferTooSmall)
+                } else {
+                    Ok(element(1))
+                }
+            };
+            let instance = FdCanInstance::FdCan2;
+            let finish = unless_reset(&resets);
+            let taken = take_fifo_frame(instance, can, RxFifo::Fifo0, read, finish);
+            assert!(matches!(taken, Ok(None)));
+            assert_eq!(can.rxfa(0).read().0, UNTOUCHED);
+        }
+    }
+
+    /// A new frame lies in the same element after the reset, so the indices look as before.
+    #[test]
+    fn a_frame_after_the_reset_is_read_again() {
+        let mut block = [0; 0x400 / 4];
+        let can = registers(&mut block);
+        can.rxfs(1).write_value(status(1, 0));
+        can.rxfa(1).write_value(Rxfa(UNTOUCHED));
+        let resets = AtomicU32::new(0);
+        let mut reads = 0;
+        let read = |_| {
+            reads += 1;
+            if reads == 1 {
+                resets.fetch_add(1, Ordering::Relaxed);
+            }
+            Ok(element(reads))
+        };
+        let instance = FdCanInstance::FdCan2;
+        let finish = unless_reset(&resets);
+        let taken = take_fifo_frame(instance, can, RxFifo::Fifo1, read, finish);
+        let (header, _) = taken.unwrap().unwrap();
+        assert_eq!(header.timestamp, 2);
+        assert_eq!(can.rxfa(1).read().0, 0);
+    }
+
+    #[cfg(feature = "h7")]
+    #[test]
+    fn a_buffer_reset_during_the_read_returns_nothing() {
+        use crate::pac::fdcan::regs::Ndat1;
+        let mut block = [0; 0x400 / 4];
+        let can = registers(&mut block);
+        can.ndat1().write_value(Ndat1(0b10));
+        let resets = AtomicU32::new(0);
+        let read = || {
+            resets.fetch_add(1, Ordering::Relaxed);
+            can.ndat1().write_value(Ndat1(0));
+            Ok(element(1))
+        };
+        let instance = FdCanInstance::FdCan2;
+        let finish = unless_reset(&resets);
+        let taken = crate::rx_buffer::take_frame(instance, can, 1, 40, read, finish);
+        assert!(matches!(taken, Ok(None)));
+        // Plain memory would show the 1 that acknowledges the frame.
+        assert_eq!(can.ndat1().read().0, 0);
     }
 
     /// As documented: the later of two waiters on one source is woken, the earlier one is not.

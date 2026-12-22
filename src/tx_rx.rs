@@ -7,7 +7,7 @@ use crate::message_ram_layout::TxBufferIdx;
 use crate::pac::fdcan::Fdcan;
 use crate::pac::message_ram::{Esi, FrameFormat};
 use crate::pac::message_ram::{RxElementR0, RxElementR1, dlc_to_len};
-use crate::rx_fifo_config::take_element;
+use crate::rx_fifo_config::{always, take_element};
 use crate::tx_completion::{self, TxRequest};
 use crate::{Error, FdCan, FdCanInstance};
 use exact_units::codec::{CanFdDlc, CanFdLengths, Coded};
@@ -304,14 +304,15 @@ impl RxFrameHeader {
 }
 
 /// Takes the oldest frame out of `fifo`, reading the element at an index with `read`. `None` when the FIFO is empty.
-/// If `read` fails, the frame stays in the FIFO.
+/// If `read` fails, the frame stays in the FIFO. `finish` as in [take_element].
 pub(crate) fn take_fifo_frame(
     instance: FdCanInstance,
     can: Fdcan,
     fifo: RxFifo,
     read: impl FnMut(u8) -> Result<(RxElementR0, RxElementR1, u8, bool), Error>,
+    finish: impl FnMut(&dyn Fn()) -> bool,
 ) -> Result<Option<(RxFrameHeader, usize)>, Error> {
-    let Some((r0, r1, copied, truncated)) = take_element(can, fifo, read)? else {
+    let Some((r0, r1, copied, truncated)) = take_element(can, fifo, read, finish)? else {
         return Ok(None);
     };
     crate::stats::frame_received(instance);
@@ -337,9 +338,8 @@ impl<M: Receive> FdCan<M> {
     ) -> Result<Option<(RxFrameHeader, usize)>, Error> {
         let (instance, can) = (self.instance, self.can);
         let ram = self.message_ram();
-        take_fifo_frame(instance, can, fifo, |idx| {
-            ram.read_rx_fifo_element(fifo, idx, buf)
-        })
+        let read = |idx| ram.read_rx_fifo_element(fifo, idx, buf);
+        take_fifo_frame(instance, can, fifo, read, always)
     }
 
     /// Number of frames waiting in an RX FIFO.
