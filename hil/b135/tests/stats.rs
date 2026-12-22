@@ -25,7 +25,8 @@ mod tests {
     use canzone::config::FrameTransmissionConfig;
     use canzone::{
         CanEvent, DataBitTiming, DataFieldSize, FdCan, InternalLoopbackMode, Interrupts,
-        MessageRamLayout, RxFifo, TransceiverDelayCompensation, TxBufferIdx, TxFrameHeader,
+        MessageRamLayout, RxFifo, RxFifoConfig, RxFifoMode, TransceiverDelayCompensation,
+        TxBufferIdx, TxFrameHeader,
     };
     use cortex_m::peripheral::NVIC;
     use embassy_stm32::pac::Interrupt;
@@ -58,8 +59,13 @@ mod tests {
     }
 
     /// FDCAN1 in internal loopback, counting, with the counters' interrupts enabled and handled.
-    fn counting(board: &mut Board, layout: MessageRamLayout) -> FdCan<InternalLoopbackMode> {
+    fn counting(
+        board: &mut Board,
+        layout: MessageRamLayout,
+        mode: RxFifoMode,
+    ) -> FdCan<InternalLoopbackMode> {
         let mut can = fdcan1_config(board, layout);
+        can.set_rx_fifo_config(RxFifo::Fifo0, RxFifoConfig::new(mode));
         can.count_events(&COUNTERS);
         can.set_interrupts(CanEvent::INTERRUPTS);
         unmask();
@@ -122,7 +128,7 @@ mod tests {
     #[test]
     fn frames(mut board: Board) {
         let (l, tx) = small_layout(&mut board);
-        let mut can = counting(&mut board, l);
+        let mut can = counting(&mut board, l, RxFifoMode::Blocking);
         for n in 0..20 {
             send_one(&mut can, tx, n);
             receive(&mut can, RxFifo::Fifo0, &mut [0u8; 8]);
@@ -134,7 +140,7 @@ mod tests {
     #[test]
     fn burst(mut board: Board) {
         let l = fifo_layout(&mut board, DataFieldSize::_8Bytes, 0);
-        let mut can = counting(&mut board, l);
+        let mut can = counting(&mut board, l, RxFifoMode::Blocking);
         for round in 0..4u8 {
             cortex_m::interrupt::free(|_| {
                 for n in 0..8u8 {
@@ -177,7 +183,7 @@ mod tests {
     #[test]
     fn lost_frames(mut board: Board) {
         let (l, tx) = small_layout(&mut board);
-        let mut can = counting(&mut board, l);
+        let mut can = counting(&mut board, l, RxFifoMode::Blocking);
         for n in 0..6 {
             send_one(&mut can, tx, n);
         }
@@ -191,11 +197,27 @@ mod tests {
         ]);
     }
 
+    /// In overwrite mode the controller drops frames without a flag: of 6 frames 3 are read, none counts as lost (Y6).
+    /// Measured on a G0B1 only so far.
+    #[test]
+    fn overwritten_frames_do_not_count(mut board: Board) {
+        let (l, tx) = small_layout(&mut board);
+        let mut can = counting(&mut board, l, RxFifoMode::Overwrite);
+        for n in 0..6 {
+            send_one(&mut can, tx, n);
+        }
+        for _ in 0..3 {
+            receive(&mut can, RxFifo::Fifo0, &mut [0u8; 8]);
+        }
+        defmt::assert_eq!(can.rx_fifo_fill_level(RxFifo::Fifo0), 0);
+        assert_counts(&[(CanEvent::FramesReceived, 3), (CanEvent::FramesSent, 6)]);
+    }
+
     /// TX events past a full TX event FIFO count as lost (X5).
     #[test]
     fn lost_tx_events(mut board: Board) {
         let l = fifo_layout(&mut board, DataFieldSize::_8Bytes, 2);
-        let mut can = counting(&mut board, l);
+        let mut can = counting(&mut board, l, RxFifoMode::Blocking);
         for marker in 0..4u8 {
             let header = TxFrameHeader {
                 marker: Some(marker),

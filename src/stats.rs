@@ -63,11 +63,15 @@ mod counting {
         /// Frames sent successfully (TXBTO), retransmissions not included.
         #[count(u64, unit = "frames")]
         FramesSent,
-        /// RX FIFO 0 lost frames (IR.RF0L). Also flagged for a frame accepted into a FIFO of size 0. In overwrite
-        /// mode, overwritten frames are counted only if the core flags them.
+        /// RX FIFO 0 was full and lost frames (IR.RF0L). Also flagged for a frame accepted into a FIFO of size 0.
+        ///
+        /// Counts in blocking mode only. In [overwrite mode](crate::RxFifoMode::Overwrite), the frames that a full FIFO
+        /// gives up are **not counted anywhere**: the controller sets no flag for them (measured on a G0B1), and its
+        /// indices don't tell how often it went around. There,
+        /// [rx_fifo_full](crate::Interrupts::rx_fifo_full) is the sign that frames get lost.
         #[count(warn)]
         RxFifo0Lost,
-        /// RX FIFO 1 lost frames (IR.RF1L), like [Self::RxFifo0Lost].
+        /// RX FIFO 1 lost frames (IR.RF1L), like [Self::RxFifo0Lost], and not in overwrite mode either.
         #[count(warn)]
         RxFifo1Lost,
         /// TX events were lost because their FIFO was full (IR.TEFL).
