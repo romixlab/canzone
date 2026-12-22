@@ -131,6 +131,8 @@ pub enum Error {
     /// The message RAM layout shares words with the layout another instance has set. Build a new one with
     /// `FdCan::layout_builder`.
     LayoutOverlaps,
+    /// The part has no ECC monitor for the message RAM. Among the H7, STM32H72x and STM32H73x have one.
+    RamEccNotMonitored,
     TxBufferIndexOutOfRange,
     /// The RX FIFO get index points outside the FIFO configured in the layout.
     RxFifoIndexOutOfRange,
@@ -487,7 +489,7 @@ impl<M> FdCan<M> {
         // to initialize the Message RAM after hardware reset by writing e.g., 0x00000000 to each
         // Message RAM word to create valid parity/ECC checksums. This avoids it that reading from
         // uninitialized Message RAM sections will activate interrupt IR.BEC (Bit Error Corrected)
-        // or IR.BEU (Bit Error Uncorrected)
+        // or IR.BEU (Bit Error Uncorrected). On STM32H72x and H73x the RAMECC unit reports them, see `ram_errors`.
         let end = words.end.min(FDCAN_MSGRAM_LEN_WORDS);
         for i in words.start..end {
             unsafe {

@@ -53,6 +53,7 @@ its relevance for analyzers vs. nodes, and its test coverage.
 | `src/tx_completion.rs`, `src/tx_queue_time.rs` | Outcome of each transmit request, async waits, cancellation; time in the TX queue |
 | `src/stats.rs` | Frame and error counters (`cnt`, `stats` feature) and their hooks in the driver |
 | `src/rx_buffer.rs` | Dedicated RX buffers (H7) |
+| `src/ram_errors.rs` | ECC errors of the message RAM from the RAMECC unit (H72x / H73x) and recovery |
 | `src/asynchronous.rs`, `src/embassy.rs` | Async waits, receivers and their wakers, embassy helpers |
 | `src/pac/` | Generated registers (full + lite FDCAN, trimmed RCC), message RAM bitfields, address mapping, register-map host tests |
 | `boards/` | HIL test board pinouts and hardware notes (one file per `BnnnR` board number) |

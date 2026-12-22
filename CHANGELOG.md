@@ -27,6 +27,8 @@ All notable changes to this crate are recorded here, newest first. The format fo
 - Async receive: `RxFifoReceiver` and, on H7, `RxBufferReceiver` wait for frames while the `FdCan` sends. (Y3)
 - H7: `FdCan::layout_builder` builds a new layout for one instance while others run; `release_layout` frees its words. (R3)
 - H7: `set_layout` refuses words of another instance's layout with `Error::LayoutOverlaps`. (R3)
+- STM32H72x/H73x: `ram_errors` reports message RAM ECC errors by interrupt or `FdCan::take_ram_error`, and in `stats`. (E5)
+- H7: `FdCan::rewrite_message_ram` gives the message RAM of one instance valid ECC again after an error. (E5)
 
 ### Changed
 

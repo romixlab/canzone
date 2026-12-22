@@ -196,7 +196,7 @@ impl Claims {
         FdCanInstance::FdCan3,
     ];
 
-    const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self([const { AtomicU32::new(0) }; FdCanInstance::COUNT])
     }
 
@@ -214,6 +214,13 @@ impl Claims {
             .filter(move |other| *other != instance)
             .map(move |other| self.get(other))
             .filter(|held| !held.is_empty())
+    }
+
+    /// The instance that has `word`.
+    pub(crate) fn owner(&self, word: usize) -> Option<FdCanInstance> {
+        Self::INSTANCES
+            .into_iter()
+            .find(|instance| self.get(*instance).contains(&word))
     }
 
     /// Replaces the words of `instance` with `region`, a range inside the message RAM. If another instance has one of
@@ -271,6 +278,16 @@ impl FdCan<crate::ConfigMode> {
     /// layout stays in place then.
     pub fn release_layout(&mut self) -> Result<(), Error> {
         self.set_layout(MessageRamLayout::default())
+    }
+
+    /// Zeroes `words` of this instance and forgets the frames in them.
+    pub(crate) fn clear_elements(&mut self, words: Range<usize>) {
+        // Before the elements change: a receiver that interrupts this finds no frame, one that was interrupted looks
+        // again.
+        crate::rx_buffer::discard_all(self.can);
+        #[cfg(feature = "asynchronous")]
+        crate::asynchronous::on_reset(self.instance);
+        self.zero_msg_ram(words);
     }
 }
 
@@ -802,6 +819,24 @@ mod claim_tests {
         assert_eq!(claims.claim(FdCan3, 120..200), Ok(()));
         // FDCAN1 cannot take its old words back
         assert_eq!(claims.claim(FdCan1, 100..200), Err(Error::LayoutOverlaps));
+    }
+
+    #[test]
+    fn every_word_has_one_owner() {
+        let claims = Claims::new();
+        assert_eq!(claims.owner(0), None);
+        assert_eq!(claims.claim(FdCan1, 100..200), Ok(()));
+        assert_eq!(claims.claim(FdCan3, 200..300), Ok(()));
+        for (word, owner) in [
+            (99, None),
+            (100, Some(FdCan1)),
+            (199, Some(FdCan1)),
+            (200, Some(FdCan3)),
+            (299, Some(FdCan3)),
+            (300, None),
+        ] {
+            assert_eq!(claims.owner(word), owner, "{word}");
+        }
     }
 
     #[test]

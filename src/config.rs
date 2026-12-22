@@ -967,12 +967,7 @@ impl FdCan<ConfigMode> {
         // Nothing below fails, and nothing above changes the RAM or a register.
         crate::message_ram_layout::CLAIMS.claim(self.instance, layout.region())?;
         if layout != self.config.layout {
-            // Before the elements change: a receiver that interrupts this finds no frame, one that was interrupted
-            // looks again.
-            crate::rx_buffer::discard_all(self.can);
-            #[cfg(feature = "asynchronous")]
-            crate::asynchronous::on_reset(self.instance);
-            self.zero_msg_ram(layout.region());
+            self.clear_elements(layout.region());
         }
         self.config.layout = layout;
         self.can.sidfc().modify(|w| {

@@ -59,6 +59,10 @@ name = "relayout"
 harness = false
 
 [[test]]
+name = "ram_errors"
+harness = false
+
+[[test]]
 name = "receive"
 harness = false
 
