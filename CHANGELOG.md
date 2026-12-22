@@ -14,6 +14,9 @@ All notable changes to this crate are recorded here, newest first. The format fo
 - TX events: a frame with a `marker` returns its start time through `take_tx_event` or `TxEventReader`. (X5, S3)
 - `BitTimingCalculator`: `const` bit timings from kernel clock, bit rate and sample point, with their real errors. (T3, T4)
 - `FdCan::tx_event_capacity`: how many TX events the controller holds, 0 on H7 without an event FIFO. (X5)
+- `TxRequest::outcome` and `finished().await` tell how a transmit request ended, also after its buffer was used again. (X4)
+- `transmit_async` and `write_tx_buffer_async` wait for a free place; `cancel` and async `abort` cancel one frame. (X4, X3)
+- `TxQueueTimes`: how long a marked frame waited in the TX queue, from its request to its start. (X6)
 - `stats` feature: `FdCan::count_events` counts frames, losses and bus errors per instance in `cnt` counters. (E6, Y6)
 - RX FIFO watermark on H7: `RxFifoConfig::watermark` sets the fill level of `Interrupts::rx_fifo_watermark`. (Y4)
 - RX FIFO overwrite mode with `set_rx_fifo_config`: a full FIFO drops its oldest frame, reads never return a torn one. (Y5)
@@ -23,9 +26,13 @@ All notable changes to this crate are recorded here, newest first. The format fo
 ### Changed
 
 - **Breaking:** on H7, sending a frame with a `marker` fails with `NoTxEventFifo` when the layout has no TX event FIFO. (X5)
+- **Breaking:** `transmit`, `write_tx_buffer_pend` and `tx_buffer_pend` return a `TxRequest`, which `abort_blocking` takes and answers with a `TxOutcome`. (X4)
+- **Breaking:** a dedicated TX buffer with a pending frame is refused with `Error::TxBufferPending`, not overwritten. (X1)
+- On H7 layouts with dedicated buffers and a FIFO, `transmit` queues one frame at a time (erratum ES0491 2.22.2). (X2)
 
 ### Fixed
 
+- `abort_blocking` waits until the cancellation has finished; it returned before. (X3)
 - The configured timestamp source is applied, and the prescaler divides by its value instead of one more. (S1, S2)
 
 ## [0.3.0] - 2026-12-22

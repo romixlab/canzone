@@ -142,10 +142,20 @@ pub enum Error {
     WrongDataSize,
     /// The TX FIFO / queue has no free element (lite cores: 3 elements).
     TxQueueFull,
+    /// The TX buffer still holds a pending frame.
+    TxBufferPending,
+    /// The TX buffer was requested at least twice since this [TxRequest](crate::TxRequest).
+    TxRequestExpired,
+    /// The wait needs an interrupt source that is not enabled.
+    InterruptDisabled,
     /// The message RAM layout has no TX FIFO (H7: `allocate_fifo_or_queue(0)`).
     NoTxFifo,
     /// A frame has a marker, but the message RAM layout has no TX event FIFO (H7: `allocate_tx_event_fifo_buffers(0)`).
     NoTxEventFifo,
+    /// A frame with this marker is still in the [TxQueueTimes](crate::TxQueueTimes).
+    TxMarkerInUse,
+    /// The [TxQueueTimes](crate::TxQueueTimes) holds as many frames as it can.
+    TxQueueTimesFull,
     /// The TX event FIFO get index points outside the FIFO.
     TxEventIndexOutOfRange,
     /// The filter index lies outside the filter list of the layout.
@@ -464,6 +474,8 @@ impl<M> FdCan<M> {
             || !self.can.cccr().read().init(),
             self.config.timeout_iterations_short,
         )?;
+        // CCE resets TXBRP, TXBTO and TXBCF: save the outcomes first.
+        crate::tx_completion::on_config_mode(self.can, self.instance);
         // 1 = The CPU has write access to the protected configuration registers (while CCCR.INIT = ‘1’)
         self.can.cccr().modify(|w| w.set_cce(true));
         Ok(())

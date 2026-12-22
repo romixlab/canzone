@@ -36,7 +36,9 @@ pub mod rx_fifo_config;
 pub mod rx_buffer;
 pub mod status;
 pub mod timestamp;
+pub mod tx_completion;
 pub mod tx_event;
+pub mod tx_queue_time;
 pub mod tx_rx;
 
 pub use bit_timing::{
@@ -69,7 +71,9 @@ pub use status::{
     Activity, ErrorCounters, ErrorState, LastErrorCode, ProtocolStatus, StatusReader,
 };
 pub use timestamp::TimestampExtender;
+pub use tx_completion::{TxOutcome, TxRequest};
 pub use tx_event::{TxEvent, TxEventReader};
+pub use tx_queue_time::TxQueueTimes;
 pub use tx_rx::{RxFrameHeader, TxFrameHeader};
 
 #[cfg(feature = "rcc")]

@@ -1,0 +1,13 @@
+[package]
+name = "hil-tx-completion"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Checks of transmit requests and queue times shared by the HIL crates of every board (FEATURES.md X4, X6)"
+
+[dependencies]
+hil-common = { path = "../common" }
+# the board's crate selects the chip
+canzone = { path = "../..", default-features = false, features = ["asynchronous", "defmt"] }
+defmt = "1.1.1"
+embassy-time = "0.5.1"

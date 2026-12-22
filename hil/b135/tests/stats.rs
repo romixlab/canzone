@@ -26,6 +26,7 @@ mod tests {
     use canzone::{
         CanEvent, DataBitTiming, DataFieldSize, FdCan, InternalLoopbackMode, Interrupts,
         MessageRamLayout, RxFifo, TransceiverDelayCompensation, TxBufferIdx, TxFrameHeader,
+        TxOutcome, TxRequest,
     };
     use cortex_m::peripheral::NVIC;
     use embassy_stm32::pac::Interrupt;
@@ -101,9 +102,9 @@ mod tests {
     }
 
     /// Requests the failing frame.
-    fn request_failing(can: &mut FdCan<InternalLoopbackMode>, tx: TxBufferIdx) {
+    fn request_failing(can: &mut FdCan<InternalLoopbackMode>, tx: TxBufferIdx) -> TxRequest {
         let data: [u8; 64] = core::array::from_fn(|i| if i % 2 == 0 { 0x00 } else { 0xFF });
-        defmt::unwrap!(can.write_tx_buffer_pend(tx, TxFrameHeader::fd_brs(IDS[1]), &data));
+        defmt::unwrap!(can.write_tx_buffer_pend(tx, TxFrameHeader::fd_brs(IDS[1]), &data))
     }
 
     fn wait_until(timeout: Duration, what: &str, mut f: impl FnMut() -> bool) {
@@ -237,14 +238,14 @@ mod tests {
     #[test]
     fn bus_off(mut board: Board) {
         let (mut can, tx) = failing(&mut board, true);
-        request_failing(&mut can, tx);
+        let frame = request_failing(&mut can, tx);
         let timeout = Duration::from_millis(50);
         wait_until(timeout, "bus-off", || can.is_bus_off());
         block_for(Duration::from_micros(100));
         defmt::assert_eq!(COUNTERS.get(CanEvent::BusOff), 1);
         defmt::assert_eq!(COUNTERS.get(CanEvent::ErrorPassive), 1);
 
-        defmt::unwrap!(can.abort_blocking(tx));
+        defmt::assert_eq!(can.abort_blocking(&frame), Ok(TxOutcome::NotSent));
         can.take_interrupt_flags(Interrupts::ALL);
         defmt::assert!(defmt::unwrap!(can.recover_from_bus_off()));
         wait_until(timeout, "recovery", || !can.is_bus_off());

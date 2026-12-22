@@ -50,8 +50,8 @@ its relevance for analyzers vs. nodes, and its test coverage.
 | `src/message_ram_layout.rs` | `MessageRamLayout`, element accessors, `TxBufferIdx` |
 | `src/tx_rx.rs` | Transmit / receive (RX is mostly commented-out code to port) |
 | `src/timestamp.rs`, `src/tx_event.rs` | Timestamp counter and its extension over the wrap, TX events of marked frames |
+| `src/tx_completion.rs`, `src/tx_queue_time.rs` | Outcome of each transmit request, async waits, cancellation; time in the TX queue |
 | `src/stats.rs` | Frame and error counters (`cnt`, `stats` feature) and their hooks in the driver |
-| `src/asynchronous.rs`, `src/embassy.rs` | Interrupt handler and wakers, embassy helpers |
 | `src/rx_buffer.rs` | Dedicated RX buffers (H7) |
 | `src/asynchronous.rs`, `src/embassy.rs` | Async waits, receivers and their wakers, embassy helpers |
 | `src/pac/` | Generated registers (full + lite FDCAN, trimmed RCC), message RAM bitfields, address mapping, register-map host tests |
@@ -59,6 +59,7 @@ its relevance for analyzers vs. nodes, and its test coverage.
 | `tools/netlist.py` | KiCad netlist inspector used to extract board pinouts |
 | `tools/gen-pac/` | Rust generator for `src/pac` from a pinned stm32-metapac (own `Cargo.lock`, `-- --check` to verify) |
 | `hil/<board>/` | HIL test crates (embedded-test + probe-rs), own `Cargo.lock`, toolchain and `.cargo/config.toml`. Run with `cargo test` from the crate directory |
+| `hil/tx_completion/` | Checks of transmit requests and queue times shared by the HIL crates |
 | `hil/common/`, `hil/timestamps/`, `hil/rx_fifo/` | Frame set, timestamp and full RX FIFO checks shared by the HIL crates |
 | `hil/bit_timing.rs` | Bit timing checks, included by the `bit_timing` test of each HIL crate |
 | `examples/h7_embassy/` | Separate crate (own `Cargo.lock`, toolchain and `.cargo/config.toml`) for STM32H725IG |
