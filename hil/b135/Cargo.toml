@@ -58,6 +58,10 @@ harness = false
 name = "receive"
 harness = false
 
+[[test]]
+name = "power"
+harness = false
+
 [dependencies]
 hil-bus-errors = { path = "../bus_errors" }
 hil-common = { path = "../common" }
