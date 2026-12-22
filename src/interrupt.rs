@@ -414,6 +414,7 @@ pub fn on_interrupt(instance: FdCanInstance, line: InterruptLine) {
     }
 
     state.events.fetch_or(flags, Ordering::AcqRel);
+    crate::stats::on_flags(instance, Interrupts(flags));
     #[cfg(feature = "asynchronous")]
     state.waker.wake();
 }
@@ -425,6 +426,7 @@ pub(crate) fn take_flags(instance: FdCanInstance, which: Interrupts) -> Interrup
     let ir = regs.ir().read().0 & mask;
     if ir != 0 {
         regs.ir().write_value(Ir(ir));
+        crate::stats::on_flags(instance, Interrupts(ir));
     }
     Interrupts(ir | state(instance).take_events(mask))
 }

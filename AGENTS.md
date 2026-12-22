@@ -49,6 +49,7 @@ its relevance for analyzers vs. nodes, and its test coverage.
 | `src/message_ram_layout.rs` | `MessageRamLayout`, element accessors, `TxBufferIdx` |
 | `src/tx_rx.rs` | Transmit / receive (RX is mostly commented-out code to port) |
 | `src/timestamp.rs`, `src/tx_event.rs` | Timestamp counter and its extension over the wrap, TX events of marked frames |
+| `src/stats.rs` | Frame and error counters (`cnt`, `stats` feature) and their hooks in the driver |
 | `src/asynchronous.rs`, `src/embassy.rs` | Interrupt handler and wakers, embassy helpers |
 | `src/pac/` | Generated registers (full + lite FDCAN, trimmed RCC), message RAM bitfields, address mapping, register-map host tests |
 | `boards/` | HIL test board pinouts and hardware notes (one file per `BnnnR` board number) |
@@ -72,6 +73,7 @@ cargo build --target thumbv7em-none-eabihf --no-default-features --features h7  
 cargo build --target thumbv6m-none-eabi    --features g0          # currently broken, see FEATURES.md P2
 cargo clippy --target thumbv7em-none-eabihf --features h7,embassy
 cargo test --features h7 && cargo test --features g0
+cargo test --features h7,stats && cargo test --features g0,stats
 cargo run --manifest-path tools/gen-pac/Cargo.toml -- --check
 
 # Example (run from its directory, it pins its own target and runner)
@@ -107,8 +109,8 @@ unfinished features.
   from crates.io), both in the driver and in tests/HIL. Don't hand-roll counter structs or atomics.
   - Driver: declare events as a `#[derive(cnt::Count)]` enum and take a `&'static cnt::Counters<E>` per
     instance (cnt *Instance counters*), so the firmware names and places them (e.g. `fdcan1`, `fdcan3`).
-    Counting is ISR-safe and lock-free, so it is fine in `on_interrupt`. Users opt out with cnt's `disabled`
-    feature. Not plain `cnt!`: `on_interrupt` is one call site for all instances, per-instance call sites
+    Counting is ISR-safe and lock-free, so it is fine in `on_interrupt`. The driver's counters are
+    in `src/stats.rs` behind the `stats` feature; cnt's `disabled` feature compiles them out too. Not plain `cnt!`: `on_interrupt` is one call site for all instances, per-instance call sites
     would reserve buffer words for instances the firmware doesn't use, and `cnt!` counters can't be read
     back on the target. Tracked as FEATURES.md E6.
   - HIL: read the counters on the target with `Counters::get` (embedded-test holds the probe, so `cnt read`

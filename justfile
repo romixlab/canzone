@@ -19,6 +19,8 @@ test *flags:
 test-all:
     cargo test --features h7
     cargo test --features g0
+    cargo test --features h7,stats
+    cargo test --features g0,stats
     cargo run --manifest-path tools/gen-pac/Cargo.toml -- --check
 
 # The G0 library alone does not build for thumbv6m yet (FEATURES.md P2); `just mcu` builds it there as the B129
@@ -28,7 +30,9 @@ lint:
     cargo fmt --all --check
     cargo clippy --all-targets --features h7 -- -D warnings
     cargo clippy --all-targets --features g0 -- -D warnings
+    cargo clippy --all-targets --features h7,stats -- -D warnings
     cargo clippy --target thumbv7em-none-eabihf --features h7,embassy -- -D warnings
+    cargo clippy --target thumbv7em-none-eabihf --features h7,embassy,stats -- -D warnings
     cargo clippy --target thumbv7em-none-eabihf --no-default-features --features h7 -- -D warnings
 
 # Build the firmware crates: the HIL tests of each board and the H7 example (no board needed)
