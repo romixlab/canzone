@@ -515,7 +515,8 @@ pub struct FdCanConfig {
     pub interrupt_line_1: Interrupts,
     /// Start the bus-off recovery from [on_interrupt](crate::interrupt::on_interrupt) as soon as the node
     /// goes bus-off. Enables the Bus_Off interrupt. Off by default: the application decides with
-    /// [FdCan::recover_from_bus_off]. Only works with the interrupt handler installed.
+    /// [FdCan::recover_from_bus_off]. Needs the interrupt handler, or [FdCan::take_interrupt_flags] called for
+    /// Bus_Off regularly.
     pub automatic_bus_off_recovery: bool,
     /// Sets the timestamp source
     pub timestamp_source: TimestampSource,
