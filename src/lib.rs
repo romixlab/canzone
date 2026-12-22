@@ -30,6 +30,7 @@ pub mod embassy;
 pub mod id;
 pub mod interrupt;
 mod message_ram_layout;
+pub mod power;
 #[cfg(feature = "h7")]
 pub mod rx_buffer;
 pub mod rx_fifo_config;
@@ -64,6 +65,7 @@ pub use message_ram_layout::RxFifo;
 pub use message_ram_layout::TxBufferIdx;
 #[cfg(feature = "h7")]
 pub use message_ram_layout::{DataFieldSize, MessageRamLayout};
+pub use power::SleepMode;
 pub use rx_fifo_config::{RxFifoConfig, RxFifoMode};
 #[cfg(feature = "stats")]
 pub use stats::CanEvent;
