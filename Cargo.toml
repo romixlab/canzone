@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 static_cell = "2.1"
-cortex-m = { version = "0.7.7" }
+cortex-m = { version = "0.7.7", optional = true }
 bitfield-struct = "0.13"
 # Atomics shared with the interrupt handler. Native on Armv7-M; Armv6-M (G0) needs its `critical-section`
 # feature, like static_cell.
@@ -24,7 +24,7 @@ l5 = []
 h7 = []
 # Built-in clock enable / reset / clock-source check. Disable it when a HAL (e.g. embassy-stm32) owns RCC,
 # then enable and reset the FDCAN clock there and use `FdCanInstances::take`.
-rcc = []
+rcc = ["dep:cortex-m"]
 defmt = ["dep:defmt"]
 asynchronous = ["dep:embassy-sync"]
 embassy = ["asynchronous"]

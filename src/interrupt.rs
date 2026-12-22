@@ -497,7 +497,8 @@ mod tests {
     /// The named constants sit where the generated register accessors put the fields.
     #[test]
     fn bits_match_pac() {
-        let cases: &[(Interrupts, fn(&mut Ir))] = &[
+        type SetField = fn(&mut Ir);
+        let cases: &[(Interrupts, SetField)] = &[
             (Interrupts::RX_FIFO0_NEW_MESSAGE, |r| r.set_rfn(0, true)),
             (Interrupts::RX_FIFO0_FULL, |r| r.set_rff(0, true)),
             (Interrupts::RX_FIFO0_MESSAGE_LOST, |r| r.set_rfl(0, true)),

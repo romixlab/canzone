@@ -266,7 +266,7 @@ mod tests {
         };
         assert_eq!(
             StandardFilter::element(Some(&f)),
-            Ok(0b00 << 30 | 0b010 << 27 | 0x100 << 16 | 0x1FF)
+            Ok(0b010 << 27 | 0x100 << 16 | 0x1FF)
         );
         let f = StandardFilter {
             matching: FilterMatch::Dual(std_id(0x7FF), std_id(0)),

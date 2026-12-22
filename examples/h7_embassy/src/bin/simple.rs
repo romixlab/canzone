@@ -78,7 +78,7 @@ async fn main(_spawner: Spawner) {
     loop {
         // debug!("send");
         let r = can.write_tx_buffer_pend(
-            tx_buffers.idx1,
+            tx_buffers[0],
             TxFrameHeader::fd_brs(Id::Standard(unwrap!(StandardId::new(0x123)))),
             &[0xAA, 0xBB, 0xCC],
         );
@@ -97,19 +97,13 @@ async fn main(_spawner: Spawner) {
     }
 }
 
-struct DedicatedTxBuffers {
-    idx1: TxBufferIdx,
-    idx2: TxBufferIdx,
-    idx3: TxBufferIdx,
-}
-
 fn layout_fdcan_ram(
     builder: MessageRamBuilder<RamBuilderInitialState>,
 ) -> Result<
     (
         MessageRamLayout,
         MessageRamBuilder<RamBuilderInitialState>,
-        DedicatedTxBuffers,
+        [TxBufferIdx; 3],
     ),
     MessageRamBuilderError,
 > {
@@ -125,8 +119,7 @@ fn layout_fdcan_ram(
     let (idx2, builder) = builder.allocate_dedicated_tx_buffer()?;
     let (idx3, builder) = builder.allocate_dedicated_tx_buffer()?;
     let (layout, builder) = builder.allocate_fifo_or_queue(3)?.allocate_triggers(0)?;
-    let tx_buffers = DedicatedTxBuffers { idx1, idx2, idx3 };
-    Ok((layout, builder, tx_buffers))
+    Ok((layout, builder, [idx1, idx2, idx3]))
 }
 
 #[interrupt]

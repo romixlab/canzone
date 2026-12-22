@@ -16,7 +16,6 @@ pub const FRAME_GAP_TIMEOUT_MS: u64 = 200;
 pub const SOAK_FRAMES: usize = 1000;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct Frame {
     /// 11 or 29 bit identifier, see `extended`.
     pub id: u32,
