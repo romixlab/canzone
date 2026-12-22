@@ -268,6 +268,7 @@ mod tests {
 
         defmt::assert_eq!(can.abort_blocking(&frame), Ok(TxOutcome::NotSent));
         can.take_interrupt_flags(Interrupts::ALL);
+        let errors = COUNTERS.get(CanEvent::ProtocolErrorArbitration);
         defmt::assert!(defmt::unwrap!(can.recover_from_bus_off()));
         wait_until(timeout, "recovery", || !can.is_bus_off());
         block_for(Duration::from_micros(100));
@@ -275,6 +276,13 @@ mod tests {
             can.take_interrupt_flags(Interrupts::BUS_OFF)
                 .contains(Interrupts::BUS_OFF),
             "the flag fires on leaving too"
+        );
+        // PSR.LEC shows Bit0Error for every 11 recessive bits of the recovery (RM0468 Rev 3, FDCAN_PSR). Whether that
+        // sets IR.PEA too is not documented and not measured yet (FEATURES.md E6), so no assert.
+        defmt::info!(
+            "arbitration errors: {} before the recovery, {} after it",
+            errors,
+            COUNTERS.get(CanEvent::ProtocolErrorArbitration)
         );
         defmt::assert_eq!(COUNTERS.get(CanEvent::BusOff), 1);
         defmt::assert_eq!(COUNTERS.get(CanEvent::ErrorPassive), 1);

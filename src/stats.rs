@@ -20,11 +20,15 @@
 //! `disabled` feature of `cnt`, nothing is left.
 
 #[cfg(not(feature = "stats"))]
-pub(crate) use compiled_out::{after_tx_request, before_tx_request, frame_received, on_flags};
+pub(crate) use compiled_out::{
+    after_tx_request, before_tx_request, frame_received, on_flags, on_power_up,
+};
 #[cfg(feature = "stats")]
 pub use counting::CanEvent;
 #[cfg(feature = "stats")]
-pub(crate) use counting::{after_tx_request, before_tx_request, frame_received, on_flags};
+pub(crate) use counting::{
+    after_tx_request, before_tx_request, frame_received, on_flags, on_power_up,
+};
 
 /// The hooks of the driver without the `stats` feature.
 #[cfg(not(feature = "stats"))]
@@ -34,6 +38,9 @@ mod compiled_out {
 
     #[inline(always)]
     pub(crate) fn on_flags(_: FdCanInstance, _: Interrupts) {}
+
+    #[inline(always)]
+    pub(crate) fn on_power_up(_: FdCanInstance) {}
 
     #[inline(always)]
     pub(crate) fn frame_received(_: FdCanInstance) {}
@@ -56,7 +63,9 @@ mod counting {
     /// What the driver counts per instance. See [FdCan::count_events].
     ///
     /// Frames are counted one by one. The other events come from interrupt flags, which don't say how often something
-    /// happened: events between two runs of the interrupt handler count as one.
+    /// happened: events between two runs of the interrupt handler count as one. In the other direction,
+    /// [Self::ErrorPassive] and [Self::BusOff] may count twice when the state is left in the few cycles between
+    /// clearing the flag and reading PSR.
     #[derive(Clone, Copy, Debug, PartialEq, Eq, cnt::Count)]
     #[cfg_attr(feature = "defmt", derive(defmt::Format))]
     pub enum CanEvent {
@@ -64,6 +73,9 @@ mod counting {
         #[count(u64, unit = "frames")]
         FramesReceived,
         /// Frames sent successfully (TXBTO), retransmissions not included.
+        ///
+        /// If the thread is paused inside a transmit call until the frame has been sent, the frame counts late: with
+        /// the next transmit completed interrupt, or when its buffer is requested again.
         #[count(u64, unit = "frames")]
         FramesSent,
         /// RX FIFO 0 was full and lost frames (IR.RF0L). Also flagged for a frame accepted into a FIFO of size 0.
@@ -182,6 +194,19 @@ mod counting {
                 .store(core::ptr::from_ref(counters).cast_mut(), Ordering::Release);
             // The interrupt handler may have cleared some before it found the counters.
             self.stale.fetch_and(flags().bits(), Ordering::AcqRel);
+        }
+
+        /// Takes over the state of a controller that may have been reset, given its interrupt flags. A flag that is
+        /// still set stands for a change not counted yet: the interrupt handler needs the old state for that.
+        #[inline]
+        fn power_up(&self, flags: Interrupts, psr: Psr) {
+            self.stale.fetch_and(flags.bits(), Ordering::AcqRel);
+            if !flags.intersects(Interrupts::ERROR_PASSIVE) {
+                self.error_passive.store(psr.ep(), Ordering::Relaxed);
+            }
+            if !flags.intersects(Interrupts::BUS_OFF) {
+                self.bus_off.store(psr.bo(), Ordering::Relaxed);
+            }
         }
 
         #[inline]
@@ -303,6 +328,22 @@ mod counting {
         }
     }
 
+    /// Reads the interrupt flags that are set.
+    #[inline]
+    fn read_flags(instance: FdCanInstance) -> Interrupts {
+        Interrupts::from_bits_truncate(instance.regs().ir().read().0)
+    }
+
+    /// Call when the instance left power down, before it takes part in bus traffic. The driver or a HAL may have reset
+    /// it, which clears its flags and error states.
+    #[inline]
+    pub(crate) fn on_power_up(instance: FdCanInstance) {
+        let stats = stats(instance);
+        if stats.counters().is_some() {
+            stats.power_up(read_flags(instance), read_psr(instance));
+        }
+    }
+
     /// Counts a frame handed to the caller.
     #[inline]
     pub(crate) fn frame_received(instance: FdCanInstance) {
@@ -349,7 +390,7 @@ mod counting {
             let instance = self.instance;
             stats(instance).attach(
                 counters,
-                || Interrupts::from_bits_truncate(instance.regs().ir().read().0),
+                || read_flags(instance),
                 || read_psr(instance),
             );
         }
@@ -498,6 +539,39 @@ mod counting {
             stats.attach(&CNT, || ir.replace(Interrupts::NONE), || psr(false, false));
             stats.count_flags(&CNT, lost, no_psr, no_txbto);
             assert_counts(&CNT, &[(CanEvent::RxFifo0Lost, 1)]);
+        }
+
+        /// A reset ends the error states and clears the flags: the states count again, also when they were left before
+        /// the handler ran, and no flag is stale.
+        #[test]
+        fn reset_drops_the_old_state() {
+            static CNT: Counters<CanEvent> = cnt::counters!(CanEvent, reset);
+            let stats = Stats::new();
+            let both = Interrupts::ERROR_PASSIVE | Interrupts::BUS_OFF;
+            let lost = Interrupts::RX_FIFO0_MESSAGE_LOST;
+            stats.attach(&CNT, || lost, || psr(true, true));
+            stats.power_up(Interrupts::NONE, psr(false, false));
+            stats.count_flags(&CNT, both | lost, || psr(false, false), no_txbto);
+            assert_counts(
+                &CNT,
+                &[
+                    (CanEvent::ErrorPassive, 1),
+                    (CanEvent::BusOff, 1),
+                    (CanEvent::RxFifo0Lost, 1),
+                ],
+            );
+        }
+
+        /// Power down and up without a reset: a state left meanwhile, with its flag still set, doesn't count.
+        #[test]
+        fn power_up_keeps_a_pending_change() {
+            static CNT: Counters<CanEvent> = cnt::counters!(CanEvent, power_up);
+            let stats = Stats::new();
+            let both = Interrupts::ERROR_PASSIVE | Interrupts::BUS_OFF;
+            stats.attach(&CNT, || Interrupts::NONE, || psr(true, true));
+            stats.power_up(both, psr(false, false));
+            stats.count_flags(&CNT, both, || psr(false, false), no_txbto);
+            assert_counts(&CNT, &[]);
         }
 
         /// TXBTO keeps its bits until the buffer is requested again: every request counts once.

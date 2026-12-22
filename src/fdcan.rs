@@ -565,6 +565,7 @@ impl FdCan<PoweredDownMode> {
         self.check_core()?;
         self.set_power_down_mode(false)?;
         self.enter_init_mode()?;
+        crate::stats::on_power_up(self.instance);
         // H7 zeroes the instance's region in `set_layout`, once it is known. Lite cores have a fixed one.
         #[cfg(not(feature = "h7"))]
         self.zero_msg_ram(crate::message_ram_layout::lite_region(self.instance));
