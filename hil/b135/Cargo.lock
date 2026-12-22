@@ -659,11 +659,22 @@ dependencies = [
  "embassy-stm32",
  "embassy-time",
  "embedded-test",
+ "hil-bus-errors",
  "hil-common",
  "hil-rx-fifo",
  "hil-timestamps",
  "hil-tx-completion",
  "portable-atomic",
+]
+
+[[package]]
+name = "hil-bus-errors"
+version = "0.1.0"
+dependencies = [
+ "canzone",
+ "defmt 1.1.1",
+ "embassy-time",
+ "hil-common",
 ]
 
 [[package]]
