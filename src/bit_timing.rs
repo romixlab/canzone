@@ -1,7 +1,7 @@
 //! Bit timing calculator: segments for a bit rate and a sample point.
 //!
-//! [BitTimingCalculator] looks at every prescaler and every number of time quanta per bit that fits the registers, and
-//! returns the closest timing with its real errors, or why nothing is within the tolerance. Everything is `const`, so
+//! Of all timings that fit the registers, [BitTimingCalculator] returns the closest one with its real errors, or why
+//! nothing is within the tolerance. Everything is `const`, so
 //! a set for a fixed kernel clock costs nothing at run time and a clock that can't make the bit rate doesn't compile:
 //!
 //! ```
@@ -29,6 +29,14 @@
 //! assert_eq!(TIMING.nominal.timing.quanta_per_bit(), 160);
 //! assert_eq!(TIMING.data.timing.quanta_per_bit(), 40);
 //! ```
+//!
+//! # Where the results go beyond the reference manuals
+//!
+//! - The synchronization jump width is as long as the shorter segment, so it can equal the second one. RM0468 Rev 3
+//!   wants NSJW smaller than NTSEG2 (p. 2571) and DSJW smaller than DTSEG2 (p. 2567). RM0444 Rev 6 (p. 1216 and 1220)
+//!   has no such rule.
+//! - A nominal bit has up to 385 time quanta, as many as the fields of FDCAN_NBTP hold. RM0468 Rev 3 p. 2571 and
+//!   RM0444 Rev 6 p. 1220 name 4 to 81.
 
 use core::cmp::Ordering;
 
@@ -240,7 +248,9 @@ impl BitTimingCalculator {
     /// The timing of both phases, with the same prescaler when one has both within the tolerance.
     ///
     /// Equal time quanta keep the phase error small where the bit rate switches. Of several common prescalers the one
-    /// with the smallest sum of errors wins. Without one, each phase gets its own closest timing.
+    /// with the smallest sum of bit rate errors wins, then of sample point errors, then the smallest prescaler. The
+    /// errors are compared as [Calculated] gives them, rounded up to whole ppm and ‰: a smaller difference doesn't
+    /// count. Without a common prescaler, each phase gets its own closest timing.
     pub const fn fd(
         &self,
         nominal: BitTimingTarget,
