@@ -6,6 +6,14 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 ## [Unreleased]
 
+### Added
+
+- GitHub CI and a justfile: `just lint`, `just test` and `just mcu`. (Q8)
+
+### Changed
+
+- `cortex-m` is a dependency only with the `rcc` feature.
+
 ## [0.2.2] - 2026-12-21
 
 ### Added

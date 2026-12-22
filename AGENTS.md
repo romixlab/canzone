@@ -60,6 +60,8 @@ its relevance for analyzers vs. nodes, and its test coverage.
 
 Exactly one chip feature must be enabled (`h7`, `g0`; `h5`, `g4` and `l5` are not implemented yet).
 
+CI (`.github/workflows/ci.yml`) runs `just lint`, `just test` and `just mcu`, any warning fails it.
+
 ```sh
 # Library: check every supported combination before committing
 cargo build --target thumbv7em-none-eabihf --features h7

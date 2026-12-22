@@ -1,0 +1,47 @@
+# mcan: no_std driver for the Bosch M_CAN / ST FDCAN peripheral.
+
+# `just jobs=N <recipe>` caps build and test parallelism for that run; unset leaves CARGO_BUILD_JOBS and
+# NEXTEST_TEST_THREADS as inherited.
+jobs := ""
+export CARGO_BUILD_JOBS := if jobs != "" { jobs } else { env_var_or_default('CARGO_BUILD_JOBS', num_cpus()) }
+export NEXTEST_TEST_THREADS := if jobs != "" { jobs } else { env_var_or_default('NEXTEST_TEST_THREADS', 'num-cpus') }
+
+# Bare `just` only lists the recipes
+default:
+    @just --list
+
+# The tests. `just test`: all of them (test-all). `just test --changed`: only the crates changed against main and
+# those depending on them (through changedtests).
+test *flags:
+    {{ if flags == "--changed" { "changedtests run" } else { just_executable() + " test-all " + flags } }}
+
+# Host tests of each chip, then the generated registers against their generator
+test-all:
+    cargo test --features h7
+    cargo test --features g0
+    cargo run --manifest-path tools/gen-pac/Cargo.toml -- --check
+
+# Format check and clippy without warnings, host and H7. The G0 library alone does not build for thumbv6m yet
+# (FEATURES.md P2); `just mcu` builds it there as the B129 firmware uses it.
+lint:
+    cargo fmt --all --check
+    cargo clippy --all-targets --features h7 -- -D warnings
+    cargo clippy --all-targets --features g0 -- -D warnings
+    cargo clippy --target thumbv7em-none-eabihf --features h7,embassy -- -D warnings
+    cargo clippy --target thumbv7em-none-eabihf --no-default-features --features h7 -- -D warnings
+
+# Build the firmware crates: the HIL tests of each board and the H7 example (no board needed)
+mcu:
+    cd hil/b129 && cargo build --locked --tests
+    cd hil/b135 && cargo build --locked --tests
+    cd examples/h7_embassy && cargo build --locked
+
+# A library: nothing to put on PATH, install is a build check
+install:
+    cargo build --release --target thumbv7em-none-eabihf --features h7,embassy
+
+# Bring this checkout up to main: refuses on local changes, then pull and install
+deploy:
+    test -z "$(git status --porcelain)" || { echo "local changes, refusing to deploy"; git status --short; exit 1; }
+    git pull --ff-only
+    just install
