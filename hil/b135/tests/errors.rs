@@ -29,6 +29,7 @@ mod tests {
     use canzone::{
         ConfigMode, DataBitTiming, DataFieldSize, ErrorState, FdCan, InternalLoopbackMode,
         Interrupts, LastErrorCode, TransceiverDelayCompensation, TxBufferIdx, TxFrameHeader,
+        TxOutcome, TxRequest,
     };
     use cortex_m::peripheral::NVIC;
     use embassy_stm32::pac::Interrupt;
@@ -61,9 +62,9 @@ mod tests {
     }
 
     /// Requests the failing frame.
-    fn request(can: &mut FdCan<InternalLoopbackMode>, tx: TxBufferIdx) {
+    fn request(can: &mut FdCan<InternalLoopbackMode>, tx: TxBufferIdx) -> TxRequest {
         let data: [u8; 64] = core::array::from_fn(|i| if i % 2 == 0 { 0x00 } else { 0xFF });
-        defmt::unwrap!(can.write_tx_buffer_pend(tx, TxFrameHeader::fd_brs(IDS[1]), &data));
+        defmt::unwrap!(can.write_tx_buffer_pend(tx, TxFrameHeader::fd_brs(IDS[1]), &data))
     }
 
     fn poll_until(timeout: Duration, mut f: impl FnMut() -> bool) -> bool {
@@ -130,7 +131,7 @@ mod tests {
     #[test]
     fn bus_off(mut board: Board) {
         let (mut can, tx) = setup(&mut board, |_| {});
-        request(&mut can, tx);
+        let frame = request(&mut can, tx);
         defmt::assert!(poll_until(Duration::from_millis(50), || can.is_bus_off()));
         let counters = can.error_counters();
         let status = can.protocol_status();
@@ -147,7 +148,7 @@ mod tests {
         ));
 
         // Cancel the frame, or it fails again right after a recovery.
-        defmt::unwrap!(can.abort_blocking(tx));
+        defmt::assert_eq!(can.abort_blocking(&frame), Ok(TxOutcome::NotSent));
         defmt::assert!(can.is_idle());
         defmt::assert!(can.is_bus_off(), "stays bus-off until recovered");
         embassy_time::block_for(Duration::from_millis(5));
@@ -158,9 +159,9 @@ mod tests {
     #[test]
     fn bus_off_recovery_resets_counters(mut board: Board) {
         let (mut can, tx) = setup(&mut board, |_| {});
-        request(&mut can, tx);
+        let frame = request(&mut can, tx);
         defmt::assert!(poll_until(Duration::from_millis(50), || can.is_bus_off()));
-        defmt::unwrap!(can.abort_blocking(tx));
+        defmt::assert_eq!(can.abort_blocking(&frame), Ok(TxOutcome::NotSent));
         can.take_interrupt_flags(Interrupts::ALL);
         can.protocol_status();
 
@@ -210,7 +211,7 @@ mod tests {
             NVIC::unmask(Interrupt::FDCAN1_IT0);
             NVIC::unmask(Interrupt::FDCAN1_IT1);
         }
-        request(&mut can, tx);
+        let frame = request(&mut can, tx);
         let timeout = Duration::from_millis(50);
         defmt::unwrap!(block_on_woken(timeout, can.wait_bus_off()), "no bus-off");
         // Nobody calls recover_from_bus_off: the handler does.
@@ -223,6 +224,6 @@ mod tests {
             block_on_woken(timeout, can.wait_bus_off()),
             "no second bus-off"
         );
-        defmt::unwrap!(can.abort_blocking(tx));
+        defmt::assert_eq!(can.abort_blocking(&frame), Ok(TxOutcome::NotSent));
     }
 }

@@ -2,8 +2,8 @@
 #![no_main]
 
 use canzone::{
-    DataFieldSize, ErrorState, FdCanInstance, Id, InterruptLine, NominalBitTiming, StandardId,
-    TxBufferIdx, TxFrameHeader,
+    DataFieldSize, Error, ErrorState, FdCanInstance, Id, InterruptLine, NominalBitTiming,
+    StandardId, TxBufferIdx, TxFrameHeader,
 };
 use canzone::{
     MessageRamBuilder, MessageRamBuilderError, MessageRamLayout, RamBuilderInitialState,
@@ -84,7 +84,13 @@ async fn main(_spawner: Spawner) {
             TxFrameHeader::fd_brs(Id::Standard(unwrap!(StandardId::new(0x123)))),
             &[0xAA, 0xBB, 0xCC],
         );
-        unwrap!(r);
+        match r {
+            // Nobody acknowledged the last frame, the controller keeps sending it.
+            Err(Error::TxBufferPending) => warn!("last frame still pending"),
+            r => {
+                unwrap!(r);
+            }
+        }
 
         let status = can.protocol_status();
         if status.last_error.is_error() || status.error_state() != ErrorState::Active {

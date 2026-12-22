@@ -245,7 +245,7 @@ pub struct MessageRam {
 /// Up to 32 buffers (dedicated or part of FIFO/Queue) could exist, but it depends on the particular peripheral
 /// instance and RAM layout configuration. Contains an instance it belongs to as well, so trying to use an index from one CAN instance
 /// with another will result in an Error::WrongInstance.
-#[derive(Copy, Clone, PartialEq, Eq)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct TxBufferIdx {
     pub(crate) instance: FdCanInstance,
