@@ -49,6 +49,7 @@ its relevance for analyzers vs. nodes, and its test coverage.
 | `src/message_ram_layout.rs` | `MessageRamLayout`, element accessors, `TxBufferIdx` |
 | `src/tx_rx.rs` | Transmit / receive (RX is mostly commented-out code to port) |
 | `src/timestamp.rs`, `src/tx_event.rs` | Timestamp counter and its extension over the wrap, TX events of marked frames |
+| `src/rx_buffer.rs` | Dedicated RX buffers (H7) |
 | `src/asynchronous.rs`, `src/embassy.rs` | Interrupt handler and wakers, embassy helpers |
 | `src/pac/` | Generated registers (full + lite FDCAN, trimmed RCC), message RAM bitfields, address mapping, register-map host tests |
 | `boards/` | HIL test board pinouts and hardware notes (one file per `BnnnR` board number) |

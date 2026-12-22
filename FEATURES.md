@@ -133,7 +133,7 @@ To do:
 | R3 | Re-layout one instance / recombine layouts | ⬜ Not started | ○ | ○ | – | The `todo!()` stubs `relayout()` / `recombine()` were removed. Layouts now carry their region (`start_addr..end_addr`), which a re-layout can build on. |
 | R4 | Zero message RAM (ECC init), only the instance's own region | ✅ Done | ● | ● | H (G0 region) | H7: `set_layout` zeroes the layout's region when the layout changes (re-applying the same layout on mode transitions keeps filters / TX buffers written in Config mode). Lite: entering Config zeroes the instance's fixed 212-word block (FDCAN2 at +0x350, matches stm32-data). Needs HIL (two instances, Q5). Open: `FDCAN_MSGRAM_LEN_WORDS = 512` on G0 vs. 2 × 212 used words, check against RM0444. |
 | R5 | G0/G4 fixed layout support | 🟡 Partial | ○ | ● | HIL (B129A) | Fixed 212-word block per instance (`lite` offsets in `message_ram_layout.rs`): RX FIFO0/1 (3 elements each), the 3-element TX FIFO and the filter lists (F2, F3) are accessed; no TX event FIFO. 64-byte elements always. |
-| R6 | Bounds-checked element access helpers | 🟡 Partial | ● | ● | H, HIL (B135B) | Dedicated TX buffers and RX FIFO elements: offset = start + idx × element size, index (and instance for TX) checked. TX event elements are read at TXEFC.EFSA (X5). RX buffer accessors missing (Y2). |
+| R6 | Bounds-checked element access helpers | 🟡 Partial | ● | ● | H, HIL (B135B) | Dedicated TX buffers and RX FIFO elements: offset = start + idx × element size, index (and instance for TX) checked. TX event elements are read at TXEFC.EFSA (X5). Dedicated RX buffers are checked against the layout (Y2, host tests only). |
 
 ## 4. Transmit
 
@@ -155,7 +155,7 @@ To do:
 | ID | Feature | Status | An | No | Tests | Notes |
 |---|---|---|---|---|---|---|
 | Y1 | RX FIFO 0/1 read + acknowledge | 🟡 Partial | ● | ● | H, HIL (B135B) | H7: `receive_fifo(RxFifo, &mut buf)` reads the element at FxGI (header: ID, RTR, FDF, BRS, ESI, DLC length, timestamp, filter index / non-matching), copies the data and acknowledges via FxAI. `BufferTooSmall` leaves the frame in the FIFO; truncation by a too-small element is reported. `rx_fifo_fill_level`. Host tests: element layout, DLC mapping, element addressing, header decoding. HIL (`hil/b135` `loopback`): classic IDs × 0–8 bytes, FD lengths, FIFO1 via global filter, short buffer, truncation. Lite cores: same `receive_fifo` on G0 (HIL B129A, `hil/b129` `loopback`). Missing: B135A / B125 runs. |
-| Y2 | Dedicated RX buffers (NDAT1/2) | ⬜ Not started | ○ | ● | – | Builder allocates them, nothing reads them. H7 only. |
+| Y2 | Dedicated RX buffers (NDAT1/2) | 🟡 Partial | ○ | ● | H | H7 only. `set_rx_buffer_filter(index, id, buffer)` stores one ID in a buffer; `receive_buffer`, `discard_buffer` and `rx_buffers_with_data` read and acknowledge. An unread buffer is locked: the next frame goes on to the following filters (RM0468 Rev 3 p. 2522). Frames survive Config mode, a new layout drops them. HIL: `receive` in `hil/b135`, not run yet. Left out: debug messages (SFID2\[10:9\] other than 00) and pulses on filter event pins. |
 | Y3 | Async receive | ⬜ Not started | ● | ● | – | Building block exists: `wait_interrupts(Interrupts::RX_FIFO0_NEW_MESSAGE)` (I3). |
 | Y4 | RX FIFO watermark (FWM, RFxW interrupt) | ⬜ Not started | ● | ● | – | |
 | Y5 | RX FIFO blocking vs overwrite mode (FOM, Bosch MCAN p. 80) | ⬜ Not started | ○ | ● | – | Analyzers must keep up with any load; nodes may prefer overwrite. |

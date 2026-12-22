@@ -16,6 +16,8 @@ pub mod embassy;
 pub mod id;
 pub mod interrupt;
 mod message_ram_layout;
+#[cfg(feature = "h7")]
+pub mod rx_buffer;
 pub mod status;
 pub mod timestamp;
 pub mod tx_event;

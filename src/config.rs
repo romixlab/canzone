@@ -947,6 +947,7 @@ impl FdCan<ConfigMode> {
         }
         if layout != self.config.layout {
             self.zero_msg_ram(layout.region());
+            crate::rx_buffer::discard_all(self.can);
         }
         self.config.layout = layout;
         self.can.sidfc().modify(|w| {
