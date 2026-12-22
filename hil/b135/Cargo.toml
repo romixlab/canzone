@@ -42,11 +42,28 @@ harness = false
 name = "tx_completion"
 harness = false
 
+[[test]]
+name = "stats"
+harness = false
+
+[[test]]
+name = "rx_fifo"
+harness = false
+
+[[test]]
+name = "bit_timing"
+harness = false
+
+[[test]]
+name = "receive"
+harness = false
+
 [dependencies]
 hil-common = { path = "../common" }
+hil-rx-fifo = { path = "../rx_fifo" }
 hil-timestamps = { path = "../timestamps" }
 hil-tx-completion = { path = "../tx_completion" }
-canzone = { path = "../..", features = ["h7", "embassy", "defmt"] }
+canzone = { path = "../..", features = ["h7", "embassy", "defmt", "stats"] }
 # TIM3 is the timestamp counter of the FDCAN
 embassy-stm32 = { version = "0.6.0", features = ["defmt", "time-driver-tim12", "stm32h725ig", "memory-x", "unstable-pac"] }
 embassy-time = { version = "0.5.1", features = ["defmt", "defmt-timestamp-uptime", "tick-hz-32_768"] }
@@ -57,7 +74,7 @@ defmt = "1.1.1"
 defmt-rtt = "1.3.0"
 # Never enable `disabled` here: `Counters::get` would return 0 and every "no errors" assert would pass
 # trivially (FEATURES.md Q9). src/lib.rs refuses to compile if it is enabled anywhere in the build.
-cnt = "0.4.1"
+cnt = "0.5.1"
 
 [dev-dependencies]
 # Pairs with probe-rs 0.32 (see FEATURES.md Q3). Default features bring the panic handler.

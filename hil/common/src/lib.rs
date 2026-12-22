@@ -1,6 +1,8 @@
 //! Frames both boards of a board <-> board HIL test agree on (FEATURES.md Q5a). The sender builds frame `n`
 //! from [frame], the receiver checks what arrived with [check]. Plain integers only, so the crate builds for
 //! any target and doesn't depend on canzone.
+//!
+//! [block_on_woken] runs a future in a test of either board.
 #![no_std]
 
 /// Nominal and data bit rate both boards are configured for (Mbit/s).
@@ -96,4 +98,43 @@ pub fn check(n: usize, rx: &Received) -> Result<(), &'static str> {
         return Err("data");
     }
     Ok(())
+}
+
+/// Runs `fut` to completion, polling it again only after it was woken, and gives up once `expired` returns true.
+///
+/// Busy-polling would hide a missing wake-up; this way a test only passes if the interrupt handler (or
+/// whatever the future waits for) actually wakes it.
+pub fn block_on_woken<F: core::future::Future>(
+    mut expired: impl FnMut() -> bool,
+    fut: F,
+) -> Option<F::Output> {
+    use core::sync::atomic::{AtomicBool, Ordering};
+    use core::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
+
+    static WOKEN: AtomicBool = AtomicBool::new(true);
+    fn raw() -> RawWaker {
+        RawWaker::new(core::ptr::null(), &VTABLE)
+    }
+    static VTABLE: RawWakerVTable = RawWakerVTable::new(
+        |_| raw(),
+        |_| WOKEN.store(true, Ordering::Release),
+        |_| WOKEN.store(true, Ordering::Release),
+        |_| {},
+    );
+
+    // SAFETY: the vtable functions ignore the data pointer.
+    let waker = unsafe { Waker::from_raw(raw()) };
+    let mut cx = Context::from_waker(&waker);
+    let mut fut = core::pin::pin!(fut);
+    WOKEN.store(true, Ordering::Release);
+    while !expired() {
+        if WOKEN.load(Ordering::Acquire) {
+            // Not a swap, which Armv6-M lacks. A wake between the two is covered by the poll that follows.
+            WOKEN.store(false, Ordering::Release);
+            if let Poll::Ready(output) = fut.as_mut().poll(&mut cx) {
+                return Some(output);
+            }
+        }
+    }
+    None
 }

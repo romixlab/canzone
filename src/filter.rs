@@ -206,8 +206,12 @@ impl FdCan<ConfigMode> {
         index: u8,
         filter: Option<StandardFilter>,
     ) -> Result<(), Error> {
-        let offset = self.filter_lists().standard(index)?;
         let word = StandardFilter::element(filter.as_ref())?;
+        self.write_standard_element(index, word)
+    }
+
+    pub(crate) fn write_standard_element(&mut self, index: u8, word: u32) -> Result<(), Error> {
+        let offset = self.filter_lists().standard(index)?;
         // SAFETY: inside this instance's standard filter list, which lies inside the message RAM.
         unsafe {
             crate::pac::FDCAN_MSGRAM_ADDR
@@ -223,8 +227,16 @@ impl FdCan<ConfigMode> {
         index: u8,
         filter: Option<ExtendedFilter>,
     ) -> Result<(), Error> {
-        let offset = self.filter_lists().extended(index)?;
         let words = ExtendedFilter::element(filter.as_ref())?;
+        self.write_extended_element(index, words)
+    }
+
+    pub(crate) fn write_extended_element(
+        &mut self,
+        index: u8,
+        words: [u32; 2],
+    ) -> Result<(), Error> {
+        let offset = self.filter_lists().extended(index)?;
         // SAFETY: inside this instance's extended filter list, which lies inside the message RAM.
         unsafe {
             let element = crate::pac::FDCAN_MSGRAM_ADDR.add(offset);

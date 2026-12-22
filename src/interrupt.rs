@@ -370,12 +370,7 @@ impl State {
     }
 }
 
-#[cfg(feature = "h7")]
-const INSTANCES: usize = 3;
-#[cfg(not(feature = "h7"))]
-const INSTANCES: usize = 2;
-
-static STATES: [State; INSTANCES] = [const { State::new() }; INSTANCES];
+static STATES: [State; FdCanInstance::COUNT] = [const { State::new() }; FdCanInstance::COUNT];
 
 pub(crate) fn state(instance: FdCanInstance) -> &'static State {
     &STATES[instance as usize]
@@ -414,7 +409,10 @@ pub fn on_interrupt(instance: FdCanInstance, line: InterruptLine) {
     }
 
     state.events.fetch_or(flags, Ordering::AcqRel);
+    crate::stats::on_flags(instance, Interrupts(flags));
     crate::tx_completion::on_flags(instance, Interrupts(flags));
+    #[cfg(feature = "asynchronous")]
+    crate::asynchronous::on_flags(instance, Interrupts(flags));
     #[cfg(feature = "asynchronous")]
     state.waker.wake();
 }
@@ -426,8 +424,11 @@ pub(crate) fn take_flags(instance: FdCanInstance, which: Interrupts) -> Interrup
     let ir = regs.ir().read().0 & mask;
     if ir != 0 {
         regs.ir().write_value(Ir(ir));
-        // The interrupt handler no longer sees them.
+        crate::stats::on_flags(instance, Interrupts(ir));
+        // The interrupt handler no longer sees these flags, so it can't wake their waiters.
         crate::tx_completion::on_flags(instance, Interrupts(ir));
+        #[cfg(feature = "asynchronous")]
+        crate::asynchronous::on_flags(instance, Interrupts(ir));
     }
     Interrupts(ir | state(instance).take_events(mask))
 }
