@@ -243,37 +243,8 @@ pub fn fdcan1_config(board: &mut Board, layout: MessageRamLayout) -> FdCan<Confi
     can
 }
 
-/// Runs `fut` to completion, polling it again only after it was woken, and gives up after `timeout`.
-///
-/// Busy-polling would hide a missing wake-up; this way a test only passes if the interrupt handler (or
-/// whatever the future waits for) actually wakes it.
+/// Runs `fut` to completion like [hil_common::block_on_woken] and gives up after `timeout`.
 pub fn block_on_woken<F: core::future::Future>(timeout: Duration, fut: F) -> Option<F::Output> {
-    use core::sync::atomic::{AtomicBool, Ordering};
-    use core::task::{Context, Poll, RawWaker, RawWakerVTable, Waker};
-
-    static WOKEN: AtomicBool = AtomicBool::new(true);
-    fn raw() -> RawWaker {
-        RawWaker::new(core::ptr::null(), &VTABLE)
-    }
-    static VTABLE: RawWakerVTable = RawWakerVTable::new(
-        |_| raw(),
-        |_| WOKEN.store(true, Ordering::Release),
-        |_| WOKEN.store(true, Ordering::Release),
-        |_| {},
-    );
-
-    // SAFETY: the vtable functions ignore the data pointer.
-    let waker = unsafe { Waker::from_raw(raw()) };
-    let mut cx = Context::from_waker(&waker);
-    let mut fut = core::pin::pin!(fut);
     let deadline = Instant::now() + timeout;
-    WOKEN.store(true, Ordering::Release);
-    while Instant::now() < deadline {
-        if WOKEN.swap(false, Ordering::AcqRel)
-            && let Poll::Ready(r) = fut.as_mut().poll(&mut cx)
-        {
-            return Some(r);
-        }
-    }
-    None
+    hil_common::block_on_woken(|| Instant::now() >= deadline, fut)
 }
