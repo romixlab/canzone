@@ -44,6 +44,11 @@ mod tests {
         defmt::assert_eq!((counters.transmit, counters.error_logging), (0, 0));
         defmt::assert!(!can.is_idle());
         defmt::assert!(can.rx_pin());
-        defmt::assert_eq!(can.abort_blocking(&frame), Ok(TxOutcome::NotSent));
+        // The core counts the frame as on the bus, so its cancellation takes effect only in Config mode.
+        defmt::unwrap!(can.cancel(&frame));
+        block_for(Duration::from_millis(5));
+        defmt::assert_eq!(frame.outcome(), Ok(None));
+        let _can = defmt::unwrap!(can.into_config_mode());
+        defmt::assert_eq!(frame.outcome(), Ok(Some(TxOutcome::NotSent)));
     }
 }

@@ -227,6 +227,16 @@ pub fn layout(
 /// 8 elements each in FIFO0 and the TX FIFO, with `size` bytes of data, and `tx_events` TX events. No filters and no
 /// dedicated TX buffers.
 pub fn fifo_layout(board: &mut Board, size: DataFieldSize, tx_events: u8) -> MessageRamLayout {
+    tx_fifo_layout(board, size, tx_events, 8)
+}
+
+/// [fifo_layout] with `tx_fifo` elements in the TX FIFO.
+pub fn tx_fifo_layout(
+    board: &mut Board,
+    size: DataFieldSize,
+    tx_events: u8,
+    tx_fifo: u8,
+) -> MessageRamLayout {
     let builder = defmt::unwrap!(board.builder.take());
     let (layout, _) = defmt::unwrap!(
         builder
@@ -237,7 +247,7 @@ pub fn fifo_layout(board: &mut Board, size: DataFieldSize, tx_events: u8) -> Mes
             .map(|b| b.skip_dedicated_buffers())
             .and_then(|b| b.allocate_tx_event_fifo_buffers(tx_events))
             .map(|b| b.tx_buffer_element_size(size))
-            .and_then(|b| b.allocate_fifo_or_queue(8))
+            .and_then(|b| b.allocate_fifo_or_queue(tx_fifo))
             .and_then(|b| b.allocate_triggers(0))
             .ok()
     );

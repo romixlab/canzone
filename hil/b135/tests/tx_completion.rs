@@ -27,12 +27,13 @@ mod tests {
     use cortex_m::peripheral::NVIC;
     use embassy_stm32::pac::Interrupt;
     use embassy_time::Duration;
-    use hil_b135::{Board, block_on_woken, classic, fdcan1_config, fifo_layout, receive};
+    use hil_b135::{Board, block_on_woken, classic, fdcan1_config, receive, tx_fifo_layout};
     use hil_tx_completion as checks;
 
-    /// FDCAN1 in internal loopback with a TX FIFO alone, see [start].
+    /// FDCAN1 in internal loopback with a TX FIFO alone, see [start]. As long as B129A's: `transmit` takes 24 us here,
+    /// so a FIFO of 8 is never full with frames of 111 us.
     fn loopback(board: &mut Board) -> FdCan<InternalLoopbackMode> {
-        let layout = fifo_layout(board, DataFieldSize::_8Bytes, checks::TX_EVENTS);
+        let layout = tx_fifo_layout(board, DataFieldSize::_8Bytes, checks::TX_EVENTS, 3);
         start(board, layout)
     }
 
