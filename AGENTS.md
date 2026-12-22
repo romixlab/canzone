@@ -62,6 +62,7 @@ its relevance for analyzers vs. nodes, and its test coverage.
 | `hil/tx_completion/` | Checks of transmit requests and queue times shared by the HIL crates |
 | `hil/common/`, `hil/timestamps/`, `hil/rx_fifo/` | Frame set, timestamp and full RX FIFO checks shared by the HIL crates |
 | `hil/id_sweep/` | ID sweep on a controller, shared by the HIL crates; its IDs, filters and checker are in `hil/common/src/id_sweep.rs` |
+| `hil/host/` | PC program: the other node of the ID sweep through SocketCAN |
 | `hil/bus_errors/` | Error counter and bus-off checks shared by the HIL crates |
 | `hil/bit_timing.rs` | Bit timing checks, included by the `bit_timing` test of each HIL crate |
 | `examples/h7_embassy/` | Separate crate (own `Cargo.lock`, toolchain and `.cargo/config.toml`) for STM32H725IG |
