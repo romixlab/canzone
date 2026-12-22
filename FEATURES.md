@@ -212,7 +212,7 @@ To do:
 | S1 | Timestamp counter source + prescaler (TSCC) | 🟡 Partial | ● | ○ | H | Applied with the rest of the config; TCP holds the prescaler minus 1. The internal counter counts nominal bit times, of no use with CAN FD. Needs HIL. |
 | S2 | External timer timestamping (required for CAN FD) | 🟡 Partial | ● | ○ | H | `TimestampSource::FromTIM3` (TSCC.TSS = 10, `tim3_cnt[0:15]`); the firmware starts TIM3. Captured at the start of frame, RX and TX (RM0444 Rev 6, RM0468 Rev 3 p. 2572 and 2573). No timestamp erratum in ES0548 Rev 4 and ES0491 Rev 9. H7: RM0468 names a timestamp input only for FDCAN1 (`fdcan1_ts`, Table 499), so FDCAN2 and FDCAN3 are untested. Needs HIL. |
 | S3 | Raw RX / TX-event timestamps exposed to users | ⬜ Not started | ● | ○ | – | Depends on Y1 / X5. TSCE is always disabled in TX elements. |
-| S4 | Timestamp counter read (TSCV) / wrap handling | ⬜ Not started | ● | ○ | – | |
+| S4 | Timestamp counter read (TSCV) / wrap handling | 🟡 Partial | ● | ○ | H | `FdCan::timestamp_counter` reads TSCV. `TimestampExtender` extends stamps to 64-bit ticks; it must run once per 65536 ticks (65 ms at 1 MHz). Needs HIL. |
 
 ## 11. Examples
 

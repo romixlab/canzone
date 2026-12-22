@@ -6,6 +6,10 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 ## [Unreleased]
 
+### Added
+
+- `FdCan::timestamp_counter` reads TSCV, and `TimestampExtender` extends 16-bit stamps over the counter's wrap. (S4)
+
 ### Fixed
 
 - The configured timestamp source is applied, and the prescaler divides by its value instead of one more. (S1, S2)

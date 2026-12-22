@@ -373,7 +373,7 @@ pub struct RxFrameHeader {
     pub len: u8,
     /// The RX element was smaller than `len`; only the configured data size was stored and copied.
     pub truncated: bool,
-    /// Raw RX timestamp (RXTS), see FEATURES.md S1–S4.
+    /// The timestamp counter at the start of the frame (RXTS), see [crate::timestamp].
     pub timestamp: u16,
     /// Index of the matching filter element, `None` for accepted non-matching frames.
     pub filter_index: Option<u8>,

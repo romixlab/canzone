@@ -368,7 +368,7 @@ pub enum TimestampPrescaler {
     _16 = 16,
 }
 
-/// Source of the 16-bit timestamp counter (TSCC), captured at the start of every frame.
+/// Source of the 16-bit timestamp counter (TSCC), captured at the start of every frame (see [crate::timestamp]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum TimestampSource {
