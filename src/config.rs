@@ -294,8 +294,9 @@ pub enum FrameTransmissionConfig {
     AllowFdCanAndBRS,
 }
 
-/// Kernel clock divider of the FDCAN block (CKDIV, FEATURES.md M7: not applied yet).
-#[derive(Clone, Copy, Debug)]
+/// Divider of the kernel clock, one for all FDCAN instances:
+/// [FdCanInstances::set_clock_divider](crate::FdCanInstances::set_clock_divider).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum ClockDivider {
     /// Divide by 1
@@ -330,6 +331,17 @@ pub enum ClockDivider {
     _28 = 0b1110,
     /// Divide by 30
     _30 = 0b1111,
+}
+
+impl ClockDivider {
+    /// The number the clock is divided by, 1 to 30.
+    pub const fn divisor(self) -> u32 {
+        match self {
+            ClockDivider::_1 => 1,
+            // The code is half the divisor.
+            _ => 2 * self as u32,
+        }
+    }
 }
 
 /// Prescaler of the internal timestamp counter, in nominal bit times per tick.
@@ -505,8 +517,6 @@ pub struct FdCanConfig {
     pub edge_filtering: bool,
     /// Enables protocol exception handling
     pub protocol_exception_handling: bool,
-    /// Sets the general clock divider for this FdCAN instance
-    pub clock_divider: ClockDivider,
     /// Enabled interrupt sources (IE). None by default. See [crate::interrupt].
     pub interrupts: Interrupts,
     /// Sources routed to interrupt line 1, all others go to line 0. This only selects the line, it doesn't
@@ -627,13 +637,6 @@ impl FdCanConfig {
         self
     }
 
-    /// Sets the general clock divider for this FdCAN instance
-    #[inline]
-    pub const fn set_clock_divider(mut self, div: ClockDivider) -> Self {
-        self.clock_divider = div;
-        self
-    }
-
     /// Sets the timestamp source
     #[inline]
     pub const fn set_timestamp_source(mut self, tss: TimestampSource) -> Self {
@@ -664,7 +667,6 @@ impl Default for FdCanConfig {
             interrupt_line_1: Interrupts::NONE,
             automatic_bus_off_recovery: false,
             protocol_exception_handling: true,
-            clock_divider: ClockDivider::_1,
             timestamp_source: TimestampSource::None,
             global_filter: GlobalFilter::default(),
             rx_fifo0: RxFifoConfig::default(),
@@ -745,14 +747,14 @@ impl FdCan<ConfigMode> {
         Ok(self.into_mode())
     }
 
-    /// Moves out of ConfigMode and into PoweredDownMode
+    /// Moves out of ConfigMode and into PoweredDownMode. On an error the instance stays in ConfigMode.
     #[inline]
     pub fn into_powered_down(
         mut self,
-    ) -> Result<FdCan<PoweredDownMode>, (Error, FdCan<PoweredDownMode>)> {
-        // TODO: handle error better here, the only reason for it is if timeout is too short, but PoweredDownMode should be reached eventually anyway
-        if let Err(e) = self.set_power_down_mode(true) {
-            return Err((e, self.into_mode()));
+    ) -> Result<FdCan<PoweredDownMode>, (Error, FdCan<ConfigMode>)> {
+        self.request_clock_stop(true);
+        if let Err(e) = self.wait_clock_stop(true) {
+            return Err((self.stay_in_config(e), self));
         }
         // INIT stays set in clock stop mode: its clock is stopped, so clearing INIT would never be visible and
         // timed out (found on B129A). Leaving the mode clears CSR first, see `try_config_mode`.

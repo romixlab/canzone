@@ -29,6 +29,9 @@ All notable changes to this crate are recorded here, newest first. The format fo
 - H7: `set_layout` refuses words of another instance's layout with `Error::LayoutOverlaps`. (R3)
 - STM32H72x/H73x: `ram_errors` reports message RAM ECC errors by interrupt or `FdCan::take_ram_error`, and in `stats`. (E5)
 - H7: `FdCan::rewrite_message_ram` gives the message RAM of one instance valid ECC again after an error. (E5)
+- `into_sleep` and `wake`: a node leaves the bus once its frames are sent and returns with its settings. (M8)
+- `FdCanInstances::set_clock_divider` divides the FDCAN kernel clock of all instances. (M7)
+- `into_sleep_async`, `wake_async`, `into_config_mode_async` and `into_powered_down_async` change modes without blocking the executor. (I6)
 
 ### Changed
 
@@ -38,6 +41,8 @@ All notable changes to this crate are recorded here, newest first. The format fo
 - **Breaking:** a dedicated TX buffer with a pending frame is refused with `Error::TxBufferPending`, not overwritten. (X1)
 - **Breaking:** `put_back` takes only the driver and cannot fail; it could store a driver under another instance. (M1)
 - On H7 layouts with dedicated buffers and a FIFO, `transmit` queues one frame at a time (erratum ES0491 2.22.2). (X2)
+- **Breaking:** `clock_divider` is gone from `FdCanConfig`, where it had no effect; use `FdCanInstances::set_clock_divider`. (M7)
+- **Breaking:** `into_powered_down` returns the driver in `ConfigMode` when it fails, not in `PoweredDownMode`. (M5)
 
 ### Fixed
 
@@ -46,6 +51,7 @@ All notable changes to this crate are recorded here, newest first. The format fo
 - The interrupt handler no longer clears INIT in Config mode, which lost the settings written after it. (E3)
 - `abort_blocking` waits until the cancellation has finished; it returned before. (X3)
 - The configured timestamp source is applied, and the prescaler divides by its value instead of one more. (S1, S2)
+- A failed `into_config_mode` leaves the node running and turns automatic bus-off recovery on again. (M6)
 
 ## [0.3.0] - 2026-12-22
 

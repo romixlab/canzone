@@ -1,4 +1,4 @@
-use crate::config::FdCanConfig;
+use crate::config::{ClockDivider, FdCanConfig};
 use crate::pac;
 #[cfg(feature = "rcc")]
 use crate::pac::RCC_REGISTER_BLOCK_ADDR;
@@ -154,6 +154,9 @@ pub enum Error {
     TxRequestExpired,
     /// The wait needs an interrupt source that is not enabled.
     InterruptDisabled,
+    /// The instance was reset while it was in [SleepMode](crate::SleepMode), its registers lost their settings. Go on
+    /// with [into_config_mode](FdCan::into_config_mode).
+    RegistersReset,
     /// The message RAM layout has no TX FIFO (H7: `allocate_fifo_or_queue(0)`).
     NoTxFifo,
     /// A frame has a marker, but the message RAM layout has no TX event FIFO (H7: `allocate_tx_event_fifo_buffers(0)`).
@@ -360,7 +363,34 @@ impl FdCanInstances {
         }
     }
 
-    #[cfg(feature = "rcc")]
+    /// Divides the FDCAN kernel clock of **all** instances by `divider` (FEATURES.md M7). Not divided after reset.
+    ///
+    /// The divider belongs to FDCAN1 and can only be written while FDCAN1 is in Config mode, so every instance must be
+    /// present ([Error::MissingInstance]): set it before taking the first one, or put all of them back first. With the
+    /// `rcc` feature the FDCAN clock is enabled if it is off. The divider lasts until the FDCAN is reset, which
+    /// [take_enabled](Self::take_enabled) does after [disable](Self::disable): set it again then.
+    ///
+    /// - Bit timings count in the divided clock: give
+    ///   [BitTimingCalculator](crate::bit_timing::BitTimingCalculator) the kernel clock divided by
+    ///   [ClockDivider::divisor].
+    /// - The divided clock must not be faster than the APB clock of the FDCAN (RM0468 Rev 3 p. 2530), on G4 it must be
+    ///   slower (RM0440 Rev 9 p. 1957). This is not checked.
+    /// - G0, G4: register CKDIV (RM0444 Rev 6 p. 1243, RM0440 Rev 9 p. 2012). H7: the clock calibration unit, which is
+    ///   set to bypass (RM0468 Rev 3 p. 2628).
+    pub fn set_clock_divider(&mut self, divider: ClockDivider) -> Result<(), Error> {
+        if !self.all_present() {
+            return Err(Error::MissingInstance);
+        }
+        #[cfg(feature = "rcc")]
+        if !pac::rcc_fdcan::is_enabled(self.rcc) {
+            self.enable_reset()?;
+        }
+        let fdcan1 = self.fdcan1.take().ok_or(Error::MissingInstance)?;
+        let (result, fdcan1) = fdcan1.divide_clock(divider);
+        self.fdcan1 = Some(fdcan1);
+        result
+    }
+
     fn all_present(&self) -> bool {
         #[cfg(any(feature = "h7", feature = "g4"))]
         let all = self.fdcan1.is_some() && self.fdcan2.is_some() && self.fdcan3.is_some();
@@ -437,7 +467,7 @@ impl<M> FdCan<M> {
     }
 
     #[inline]
-    fn check_core(&self) -> Result<(), Error> {
+    pub(crate) fn check_core(&self) -> Result<(), Error> {
         if self.can.endn().read().0 != 0x87654321_u32 {
             return Err(Error::CoreCommunicationFailed);
         }
@@ -447,30 +477,48 @@ impl<M> FdCan<M> {
         Ok(())
     }
 
-    // TODO: make async version that can await for power down mode
+    /// Requests clock stop or ends it (CCCR.CSR). On a request the core first completes all pending transmissions and
+    /// waits for an idle bus, then sets INIT and after it CSA.
     #[inline]
-    pub(crate) fn set_power_down_mode(&mut self, enabled: bool) -> Result<(), Error> {
-        // Clock stop requested. When clock stop is requested, first INIT and then CSA will be set after
-        // all pending transfer requests have been completed and the CAN bus reached idle.
-        self.can.cccr().modify(|w| w.set_csr(enabled));
+    pub(crate) fn request_clock_stop(&mut self, stop: bool) {
+        self.can.cccr().modify(|w| w.set_csr(stop));
+    }
+
+    /// Waits until the core has acknowledged [Self::request_clock_stop] (CCCR.CSA).
+    #[inline]
+    pub(crate) fn wait_clock_stop(&self, stopped: bool) -> Result<(), Error> {
         crate::util::checked_wait(
-            || self.can.cccr().read().csa() != enabled,
+            || self.can.cccr().read().csa() != stopped,
             self.config.timeout_iterations_long,
-        )?;
-        Ok(())
+        )
+    }
+
+    /// Writes CCCR.INIT. Due to the synchronization mechanism between the two clock domains, there may be a delay until
+    /// the value can be read back, and it must be read back before the next write: [Self::wait_init].
+    #[inline]
+    pub(crate) fn request_init(&mut self, init: bool) {
+        self.can.cccr().modify(|w| w.set_init(init));
     }
 
     #[inline]
-    fn enter_init_mode(&mut self) -> Result<(), Error> {
-        // Due to the synchronization mechanism between the two clock domains, there may be a
-        // delay until the value written to INIT can be read back. Therefore, the programmer has to
-        // ensure that the previous value written to INIT has been accepted by reading INIT before
-        // setting INIT to a new value.
-        self.can.cccr().modify(|w| w.set_init(true));
+    pub(crate) fn wait_init(&self, init: bool) -> Result<(), Error> {
         crate::util::checked_wait(
-            || !self.can.cccr().read().init(),
+            || self.can.cccr().read().init() != init,
             self.config.timeout_iterations_short,
-        )?;
+        )
+    }
+
+    #[inline]
+    pub(crate) fn enter_init_mode(&mut self) -> Result<(), Error> {
+        self.request_init(true);
+        self.wait_init(true)?;
+        self.unlock_config();
+        Ok(())
+    }
+
+    /// Opens the protected registers (CCCR.CCE). Call it with INIT set.
+    #[inline]
+    pub(crate) fn unlock_config(&mut self) {
         // CCE resets TXBRP, TXBTO and TXBCF: save the outcomes first.
         crate::tx_completion::on_config_mode(self.can, self.instance);
         // It resets the RX FIFOs too.
@@ -478,7 +526,16 @@ impl<M> FdCan<M> {
         crate::asynchronous::on_reset(self.instance);
         // 1 = The CPU has write access to the protected configuration registers (while CCCR.INIT = ‘1’)
         self.can.cccr().modify(|w| w.set_cce(true));
-        Ok(())
+    }
+
+    /// Clears the mode bits of the mode the instance leaves for Config mode. Needs CCE.
+    #[inline]
+    pub(crate) fn clear_mode_bits(&mut self) {
+        self.can.cccr().modify(|w| {
+            w.set_asm(false);
+            w.set_mon(false);
+            w.set_test(false);
+        });
     }
 
     /// Zeroes `words` of the message RAM (word offsets). Callers pass only this instance's region: on H7
@@ -563,13 +620,35 @@ impl FdCan<PoweredDownMode> {
     #[inline]
     fn try_config_mode(&mut self) -> Result<(), Error> {
         self.check_core()?;
-        self.set_power_down_mode(false)?;
+        self.request_clock_stop(false);
+        self.wait_clock_stop(false)?;
         self.enter_init_mode()?;
+        self.finish_power_up();
+        Ok(())
+    }
+
+    /// The last step into Config mode, with the protected registers open.
+    #[inline]
+    pub(crate) fn finish_power_up(&mut self) {
         crate::stats::on_power_up(self.instance);
         // H7 zeroes the instance's region in `set_layout`, once it is known. Lite cores have a fixed one.
         #[cfg(not(feature = "h7"))]
         self.zero_msg_ram(crate::message_ram_layout::lite_region(self.instance));
-        Ok(())
+    }
+
+    /// Writes the clock divider, which belongs to FDCAN1, see [FdCanInstances::set_clock_divider]. Returns the driver
+    /// powered down in any case.
+    fn divide_clock(self, divider: ClockDivider) -> (Result<(), Error>, Self) {
+        let can = match self.into_config_mode() {
+            Ok(can) => can,
+            Err((e, can)) => return (Err(e), can),
+        };
+        let written = crate::power::write_clock_divider(can.can, divider);
+        match can.into_powered_down() {
+            Ok(can) => (written, can),
+            // INIT is set, so it is off the bus as in PoweredDownMode.
+            Err((e, can)) => (written.and(Err(e)), can.into_mode()),
+        }
     }
 }
 
@@ -583,18 +662,16 @@ impl<M: Operating> FdCan<M> {
     /// old mode (ASM, MON, TEST and with it the TEST register) are cleared; the next `into_*` sets its own.
     /// Automatic bus-off recovery is paused in Config mode, so the interrupt handler can't clear INIT; it is back
     /// with the next mode.
+    ///
+    /// On an error the node goes on in its old mode.
     pub fn into_config_mode(mut self) -> Result<FdCan<ConfigMode>, (Error, FdCan<M>)> {
-        self.state()
-            .automatic_bus_off_recovery
-            .store(false, portable_atomic::Ordering::Release);
-        if let Err(e) = self.enter_init_mode() {
-            return Err((e, self));
+        self.pause_bus_off_recovery();
+        self.request_init(true);
+        if let Err(e) = self.wait_init(true) {
+            return Err((self.stay_running(e), self));
         }
-        self.can.cccr().modify(|w| {
-            w.set_asm(false);
-            w.set_mon(false);
-            w.set_test(false);
-        });
+        self.unlock_config();
+        self.clear_mode_bits();
         Ok(self.into_mode())
     }
 }
@@ -722,6 +799,17 @@ mod put_back_tests {
             config: FdCanConfig::default(),
             _mode: PhantomData,
         }
+    }
+
+    #[test]
+    fn the_clock_divider_needs_every_instance() {
+        let mut instances = FdCanInstances::empty();
+        instances.put_back(driver(FdCanInstance::FdCan1));
+        assert_eq!(
+            instances.set_clock_divider(ClockDivider::_2),
+            Err(Error::MissingInstance)
+        );
+        assert!(instances.take(FdCanInstance::FdCan1).is_ok());
     }
 
     #[test]

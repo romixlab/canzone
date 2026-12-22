@@ -51,6 +51,10 @@ name = "receive"
 harness = false
 
 [[test]]
+name = "power"
+harness = false
+
+[[test]]
 name = "errors"
 harness = false
 
