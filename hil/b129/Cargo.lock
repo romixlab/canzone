@@ -659,6 +659,7 @@ dependencies = [
  "embedded-test",
  "hil-common",
  "hil-timestamps",
+ "hil-tx-completion",
  "portable-atomic",
 ]
 
@@ -674,6 +675,16 @@ dependencies = [
  "critical-section",
  "defmt 1.1.1",
  "embassy-time",
+]
+
+[[package]]
+name = "hil-tx-completion"
+version = "0.1.0"
+dependencies = [
+ "canzone",
+ "defmt 1.1.1",
+ "embassy-time",
+ "hil-common",
 ]
 
 [[package]]

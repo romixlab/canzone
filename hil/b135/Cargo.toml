@@ -38,9 +38,14 @@ harness = false
 name = "timestamps"
 harness = false
 
+[[test]]
+name = "tx_completion"
+harness = false
+
 [dependencies]
 hil-common = { path = "../common" }
 hil-timestamps = { path = "../timestamps" }
+hil-tx-completion = { path = "../tx_completion" }
 canzone = { path = "../..", features = ["h7", "embassy", "defmt"] }
 # TIM3 is the timestamp counter of the FDCAN
 embassy-stm32 = { version = "0.6.0", features = ["defmt", "time-driver-tim12", "stm32h725ig", "memory-x", "unstable-pac"] }
