@@ -182,6 +182,9 @@ impl RxFifoReceiver {
         take_fifo_frame(instance, instance.regs(), fifo, read, finish)
     }
 }
+/// A frame of a dedicated RX buffer: the number of the buffer, the header, and how many bytes were copied.
+#[cfg(feature = "h7")]
+pub type BufferFrame = (u8, RxFrameHeader, usize);
 
 /// Receives the frames of all dedicated RX buffers of an instance, independently of the [FdCan] that sends.
 ///
@@ -221,10 +224,7 @@ impl RxBufferReceiver {
     ///
     /// An error comes with the number of the buffer it is about. After [Error::BufferTooSmall] the frame is still
     /// there: take it with a longer `buf`, or drop it with [FdCan::discard_buffer], or the next call fails too.
-    pub async fn receive_any(
-        &mut self,
-        buf: &mut [u8],
-    ) -> Result<(u8, RxFrameHeader, usize), (Error, u8)> {
+    pub async fn receive_any(&mut self, buf: &mut [u8]) -> Result<BufferFrame, (Error, u8)> {
         let waker = &rx_wakers(self.instance).buffers;
         receive_with(waker, || self.try_receive_any(buf)).await
     }
@@ -244,10 +244,7 @@ impl RxBufferReceiver {
 
     /// Takes the frame in the lowest-numbered buffer that holds one, `None` if all are empty. Errors as for
     /// [Self::receive_any].
-    pub fn try_receive_any(
-        &mut self,
-        buf: &mut [u8],
-    ) -> Result<Option<(u8, RxFrameHeader, usize)>, (Error, u8)> {
+    pub fn try_receive_any(&mut self, buf: &mut [u8]) -> Result<Option<BufferFrame>, (Error, u8)> {
         let pending = crate::rx_buffer::new_data(self.instance.regs());
         let frame = take_lowest(pending, |buffer| self.try_receive(buffer, buf))?;
         Ok(frame.map(|(buffer, (header, copied))| (buffer, header, copied)))
