@@ -47,6 +47,7 @@ dependencies = [
  "bitfield-struct",
  "cnt",
  "cortex-m",
+ "critical-section",
  "defmt",
  "embassy-sync",
  "exact_units",

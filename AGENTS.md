@@ -52,6 +52,8 @@ its relevance for analyzers vs. nodes, and its test coverage.
 | `src/timestamp.rs`, `src/tx_event.rs` | Timestamp counter and its extension over the wrap, TX events of marked frames |
 | `src/stats.rs` | Frame and error counters (`cnt`, `stats` feature) and their hooks in the driver |
 | `src/asynchronous.rs`, `src/embassy.rs` | Interrupt handler and wakers, embassy helpers |
+| `src/rx_buffer.rs` | Dedicated RX buffers (H7) |
+| `src/asynchronous.rs`, `src/embassy.rs` | Async waits, receivers and their wakers, embassy helpers |
 | `src/pac/` | Generated registers (full + lite FDCAN, trimmed RCC), message RAM bitfields, address mapping, register-map host tests |
 | `boards/` | HIL test board pinouts and hardware notes (one file per `BnnnR` board number) |
 | `tools/netlist.py` | KiCad netlist inspector used to extract board pinouts |
@@ -78,6 +80,7 @@ cargo build --target thumbv6m-none-eabi    --features g0          # currently br
 cargo clippy --target thumbv7em-none-eabihf --features h7,embassy
 cargo test --features h7 && cargo test --features g0 && cargo test --features g4
 cargo test --features h7,stats && cargo test --features g0,stats
+cargo test --features h7,asynchronous && cargo test --features g0,asynchronous
 cargo run --manifest-path tools/gen-pac/Cargo.toml -- --check
 
 # Example (run from its directory, it pins its own target and runner)

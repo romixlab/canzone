@@ -3,10 +3,12 @@ use crate::fdcan::Receive;
 use crate::fdcan::Transmit;
 use crate::message_ram_layout::RxFifo;
 use crate::message_ram_layout::TxBufferIdx;
+use crate::pac::fdcan::Fdcan;
 use crate::pac::message_ram::{Esi, FrameFormat};
 use crate::pac::message_ram::{RxElementR0, RxElementR1, dlc_to_len};
+use crate::rx_fifo_config::take_element;
 use crate::util::checked_wait;
-use crate::{Error, FdCan};
+use crate::{Error, FdCan, FdCanInstance};
 use exact_units::codec::{CanFdDlc, CanFdLengths, Coded};
 use exact_units::prefix::One;
 use exact_units::units::Byte;
@@ -408,6 +410,24 @@ impl RxFrameHeader {
     }
 }
 
+/// Takes the oldest frame out of `fifo`, reading the element at an index with `read`. `None` when the FIFO is empty.
+/// If `read` fails, the frame stays in the FIFO.
+pub(crate) fn take_fifo_frame(
+    instance: FdCanInstance,
+    can: Fdcan,
+    fifo: RxFifo,
+    read: impl FnMut(u8) -> Result<(RxElementR0, RxElementR1, u8, bool), Error>,
+) -> Result<Option<(RxFrameHeader, usize)>, Error> {
+    let Some((r0, r1, copied, truncated)) = take_element(can, fifo, read)? else {
+        return Ok(None);
+    };
+    crate::stats::frame_received(instance);
+    Ok(Some((
+        RxFrameHeader::from_element(r0, r1, truncated),
+        copied.into(),
+    )))
+}
+
 impl<M: Receive> FdCan<M> {
     /// Takes the oldest frame out of an RX FIFO and copies its data into `buf`.
     ///
@@ -422,18 +442,11 @@ impl<M: Receive> FdCan<M> {
         fifo: RxFifo,
         buf: &mut [u8],
     ) -> Result<Option<(RxFrameHeader, usize)>, Error> {
-        let status = self.can.rxfs(fifo.nr()).read();
-        if status.ffl() == 0 {
-            return Ok(None);
-        }
-        let idx = status.fgi();
-        let (r0, r1, copied, truncated) =
-            self.message_ram().read_rx_fifo_element(fifo, idx, buf)?;
-        self.can.rxfa(fifo.nr()).write(|w| w.set_fai(idx));
-        Ok(Some((
-            RxFrameHeader::from_element(r0, r1, truncated),
-            copied as usize,
-        )))
+        let (instance, can) = (self.instance, self.can);
+        let ram = self.message_ram();
+        take_fifo_frame(instance, can, fifo, |idx| {
+            ram.read_rx_fifo_element(fifo, idx, buf)
+        })
     }
 
     /// Number of frames waiting in an RX FIFO.

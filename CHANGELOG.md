@@ -17,6 +17,8 @@ All notable changes to this crate are recorded here, newest first. The format fo
 - `stats` feature: `FdCan::count_events` counts frames, losses and bus errors per instance in `cnt` counters. (E6, Y6)
 - RX FIFO watermark on H7: `RxFifoConfig::watermark` sets the fill level of `Interrupts::rx_fifo_watermark`. (Y4)
 - RX FIFO overwrite mode with `set_rx_fifo_config`: a full FIFO drops its oldest frame, reads never return a torn one. (Y5)
+- Dedicated RX buffers on H7: `set_rx_buffer_filter` stores an ID in a buffer, `receive_buffer` takes the frame. (Y2)
+- Async receive: `RxFifoReceiver` and, on H7, `RxBufferReceiver` wait for frames while the `FdCan` sends. (Y3)
 
 ### Changed
 

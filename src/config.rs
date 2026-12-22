@@ -961,6 +961,7 @@ impl FdCan<ConfigMode> {
         self.config.rx_fifo1.check(layout.rx_fifo1_len)?;
         if layout != self.config.layout {
             self.zero_msg_ram(layout.region());
+            crate::rx_buffer::discard_all(self.can);
         }
         self.config.layout = layout;
         self.can.sidfc().modify(|w| {

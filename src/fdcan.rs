@@ -137,6 +137,8 @@ pub enum Error {
     RxFifoTooShortToOverwrite,
     /// Overwrite mode: frames arrived faster than one could be read. Nothing was taken out of the FIFO, read again.
     RxFifoOverwritten,
+    /// The message RAM layout has no dedicated RX buffer with this index.
+    RxBufferIndexOutOfRange,
     WrongDataSize,
     /// The TX FIFO / queue has no free element (lite cores: 3 elements).
     TxQueueFull,
@@ -150,7 +152,8 @@ pub enum Error {
     FilterIndexOutOfRange,
     /// A range filter with `from > to`, or a mask wider than the ID.
     InvalidFilter,
-    /// The buffer passed to a receive function is shorter than the received data. The frame stays in the FIFO.
+    /// The buffer passed to a receive function is shorter than the received data. The frame stays in the FIFO
+    /// or RX buffer.
     BufferTooSmall,
 }
 

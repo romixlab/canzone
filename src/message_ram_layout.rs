@@ -121,6 +121,39 @@ impl MessageRamLayout {
         Some((addr + idx as u16 * size.element_words(), size))
     }
 
+    /// Word offset of the dedicated RX buffer `idx` and its data size, `None` if it doesn't exist in this layout.
+    pub(crate) const fn rx_buffer_addr(&self, idx: u8) -> Option<(u16, DataFieldSize)> {
+        if idx >= self.rx_buffers_len {
+            return None;
+        }
+        let size = self.rx_buffers_data_size;
+        // At most 64 elements of 18 words, no overflow.
+        Some((
+            self.rx_buffers_addr + idx as u16 * size.element_words(),
+            size,
+        ))
+    }
+
+    /// The RX FIFOs and RX buffers of the layout set in the registers, the other sections empty. The core doesn't
+    /// know the number of RX buffers: `rx_buffers_len` comes from the caller.
+    #[cfg(feature = "asynchronous")]
+    pub(crate) fn rx_from_registers(can: crate::pac::fdcan::Fdcan, rx_buffers_len: u8) -> Self {
+        let (fifo0, fifo1) = (can.rxfc(0).read(), can.rxfc(1).read());
+        let sizes = can.rxesc().read();
+        Self {
+            rx_fifo0_addr: fifo0.fsa(),
+            rx_fifo0_len: fifo0.fs(),
+            rx_fifo0_data_size: DataFieldSize::from_config_register(sizes.fds(0)),
+            rx_fifo1_addr: fifo1.fsa(),
+            rx_fifo1_len: fifo1.fs(),
+            rx_fifo1_data_size: DataFieldSize::from_config_register(sizes.fds(1)),
+            rx_buffers_addr: can.rxbc().read().rbsa(),
+            rx_buffers_len,
+            rx_buffers_data_size: DataFieldSize::from_config_register(sizes.rbds()),
+            ..Self::default()
+        }
+    }
+
     /// Word offset of the dedicated TX buffer `idx`, `None` if it doesn't exist in this layout.
     pub(crate) const fn tx_buffer_addr(&self, idx: u8) -> Option<u16> {
         if idx >= self.tx_buffers_len {
@@ -224,6 +257,21 @@ impl DataFieldSize {
             DataFieldSize::_32Bytes => 0b101,
             DataFieldSize::_48Bytes => 0b110,
             DataFieldSize::_64Bytes => 0b111,
+        }
+    }
+
+    /// The size with the given [config_register](Self::config_register) value, of which only the 3 field bits count.
+    #[cfg(feature = "asynchronous")]
+    pub(crate) const fn from_config_register(bits: u8) -> Self {
+        match bits & 0b111 {
+            0b000 => DataFieldSize::_8Bytes,
+            0b001 => DataFieldSize::_12Bytes,
+            0b010 => DataFieldSize::_16Bytes,
+            0b011 => DataFieldSize::_20Bytes,
+            0b100 => DataFieldSize::_24Bytes,
+            0b101 => DataFieldSize::_32Bytes,
+            0b110 => DataFieldSize::_48Bytes,
+            _ => DataFieldSize::_64Bytes,
         }
     }
 }
@@ -376,8 +424,58 @@ impl<'a> MessageRam<'a> {
         unsafe { read_rx_element(element, data_size.max_len(), buf) }
     }
 
+    /// Reads dedicated RX buffer `idx`, returns the same as [Self::read_rx_fifo_element].
+    pub(crate) fn read_rx_buffer_element(
+        &self,
+        idx: u8,
+        buf: &mut [u8],
+    ) -> Result<(RxElementR0, RxElementR1, u8, bool), Error> {
+        let Some((offset, data_size)) = self.layout.rx_buffer_addr(idx) else {
+            return Err(Error::RxBufferIndexOutOfRange);
+        };
+        // SAFETY: the offset lies inside this instance's layout, which lies inside the message RAM.
+        let element = unsafe { crate::pac::FDCAN_MSGRAM_ADDR.add(offset as usize) };
+        // SAFETY: `element` points to a whole element with `data_size` of data.
+        unsafe { read_rx_element(element, data_size.max_len(), buf) }
+    }
+
     // pub(crate) tx_fifo_put()
     // pub(crate) tx_queue_put()
+}
+
+/// Reads element `idx` of an RX FIFO of `instance` like [MessageRam::read_rx_fifo_element], without its [FdCan]: the
+/// layout comes from the registers.
+#[cfg(feature = "asynchronous")]
+pub(crate) fn read_rx_fifo_element(
+    instance: FdCanInstance,
+    fifo: RxFifo,
+    idx: u8,
+    buf: &mut [u8],
+) -> Result<(RxElementR0, RxElementR1, u8, bool), Error> {
+    #[cfg(feature = "h7")]
+    let layout = MessageRamLayout::rx_from_registers(instance.regs(), 0);
+    let ram = MessageRam {
+        #[cfg(feature = "h7")]
+        layout: &layout,
+        instance,
+    };
+    ram.read_rx_fifo_element(fifo, idx, buf)
+}
+
+/// Reads dedicated RX buffer `idx` of the `count` of `instance`, see [read_rx_fifo_element].
+#[cfg(all(feature = "asynchronous", feature = "h7"))]
+pub(crate) fn read_rx_buffer_element(
+    instance: FdCanInstance,
+    count: u8,
+    idx: u8,
+    buf: &mut [u8],
+) -> Result<(RxElementR0, RxElementR1, u8, bool), Error> {
+    let layout = MessageRamLayout::rx_from_registers(instance.regs(), count);
+    let ram = MessageRam {
+        layout: &layout,
+        instance,
+    };
+    ram.read_rx_buffer_element(idx, buf)
 }
 
 /// Reads an RX FIFO / buffer element: header words and the data bytes that fit in `buf`. Returns the two header
@@ -521,5 +619,65 @@ mod element_tests {
         assert_eq!(t1(None), 8 << 16);
         assert_eq!(t1(Some(0)), 1 << 23 | 8 << 16);
         assert_eq!(t1(Some(0xA5)), 0xA5 << 24 | 1 << 23 | 8 << 16);
+    }
+}
+
+#[cfg(all(test, feature = "h7"))]
+mod rx_buffer_tests {
+    use super::*;
+
+    #[test]
+    fn buffer_addresses() {
+        let layout = MessageRamLayout {
+            rx_buffers_addr: 100,
+            rx_buffers_len: 3,
+            rx_buffers_data_size: DataFieldSize::_12Bytes,
+            ..MessageRamLayout::default()
+        };
+        let size = DataFieldSize::_12Bytes;
+        assert_eq!(layout.rx_buffer_addr(0), Some((100, size)));
+        assert_eq!(layout.rx_buffer_addr(2), Some((110, size)));
+        assert_eq!(layout.rx_buffer_addr(3), None);
+    }
+
+    /// What `set_layout` writes is what a receiver reads back.
+    #[cfg(feature = "asynchronous")]
+    #[test]
+    fn rx_sections_from_registers() {
+        // The region is empty, so `set_layout` zeroes no message RAM.
+        let layout = MessageRamLayout {
+            rx_fifo0_addr: 7,
+            rx_fifo0_len: 64,
+            rx_fifo0_data_size: DataFieldSize::_64Bytes,
+            rx_fifo1_addr: 1200,
+            rx_fifo1_len: 3,
+            rx_fifo1_data_size: DataFieldSize::_20Bytes,
+            rx_buffers_addr: 2500,
+            rx_buffers_len: 5,
+            rx_buffers_data_size: DataFieldSize::_48Bytes,
+            ..MessageRamLayout::default()
+        };
+        let mut regs = [0u32; 0x400 / 4];
+        // SAFETY: the block covers every FDCAN register and outlives `can`.
+        let registers = unsafe { crate::pac::fdcan::Fdcan::from_ptr(regs.as_mut_ptr().cast()) };
+        let mut can = FdCan::<crate::ConfigMode> {
+            can: registers,
+            instance: FdCanInstance::FdCan2,
+            config: crate::config::FdCanConfig::default(),
+            _mode: core::marker::PhantomData,
+        };
+        assert_eq!(can.set_layout(layout), Ok(()));
+        assert_eq!(MessageRamLayout::rx_from_registers(registers, 5), layout);
+    }
+
+    #[cfg(feature = "asynchronous")]
+    #[test]
+    fn data_sizes_round_trip() {
+        for bits in 0..8 {
+            assert_eq!(
+                DataFieldSize::from_config_register(bits).config_register(),
+                bits
+            );
+        }
     }
 }

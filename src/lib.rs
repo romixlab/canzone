@@ -32,6 +32,8 @@ pub mod interrupt;
 mod message_ram_layout;
 pub mod stats;
 pub mod rx_fifo_config;
+#[cfg(feature = "h7")]
+pub mod rx_buffer;
 pub mod status;
 pub mod timestamp;
 pub mod tx_event;
@@ -41,6 +43,10 @@ pub use bit_timing::{
     BitRate, BitTimingCalculator, BitTimingTarget, BitTimingTolerance, DelayCompensation,
     FdBitTiming,
 };
+#[cfg(all(feature = "asynchronous", feature = "h7"))]
+pub use asynchronous::RxBufferReceiver;
+#[cfg(feature = "asynchronous")]
+pub use asynchronous::RxFifoReceiver;
 pub use config::{BitTimingError, DataBitTiming, NominalBitTiming, TransceiverDelayCompensation};
 pub use fdcan::{
     BusMonitoringMode, ConfigMode, Error, ExternalLoopbackMode, FdCan, FdCanInstance,
