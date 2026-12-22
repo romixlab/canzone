@@ -200,8 +200,7 @@ impl Tracker {
     }
 }
 
-static TRACKERS: [Tracker; FdCanInstance::COUNT] =
-    [const { Tracker::new() }; FdCanInstance::COUNT];
+static TRACKERS: [Tracker; FdCanInstance::COUNT] = [const { Tracker::new() }; FdCanInstance::COUNT];
 
 fn tracker(instance: FdCanInstance) -> &'static Tracker {
     &TRACKERS[instance as usize]
@@ -403,8 +402,7 @@ pub(crate) fn on_flags(_: FdCanInstance, _: crate::Interrupts) {}
 
 /// Every pending request ends with one of these.
 #[cfg(feature = "asynchronous")]
-const TX_ENDED: Interrupts =
-    Interrupts::TX_COMPLETED.union(Interrupts::TX_CANCELLATION_FINISHED);
+const TX_ENDED: Interrupts = Interrupts::TX_COMPLETED.union(Interrupts::TX_CANCELLATION_FINISHED);
 
 /// One transmit request.
 ///
@@ -882,7 +880,8 @@ mod tests {
                     Poll::Ready(Err(Error::InterruptDisabled))
                 );
             }
-            can.ie().write_value(crate::pac::fdcan::regs::Ie(TX_ENDED.bits()));
+            can.ie()
+                .write_value(crate::pac::fdcan::regs::Ie(TX_ENDED.bits()));
 
             {
                 let mut finished = pin!(first.finished_in(can));

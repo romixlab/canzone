@@ -157,7 +157,11 @@ impl defmt::Format for CalculationErrorReason {
             Self::SamplePointOutOfRange => defmt::write!(f, "SamplePointOutOfRange"),
             Self::DataSlowerThanNominal => defmt::write!(f, "DataSlowerThanNominal"),
             Self::BitRateOutOfTolerance { closest } => {
-                defmt::write!(f, "BitRateOutOfTolerance, closest {=i32} ppm", closest.get())
+                defmt::write!(
+                    f,
+                    "BitRateOutOfTolerance, closest {=i32} ppm",
+                    closest.get()
+                )
             }
             Self::SamplePointOutOfTolerance { closest } => {
                 defmt::write!(
@@ -953,15 +957,14 @@ mod tests {
     fn fd_without_a_common_prescaler() {
         let calculator = calculator(160_000_000, 0, 0);
         let (nominal, data) = (target(10_000, 800), target(500_000, 800));
-        let timing = calculator.fd(nominal, data, DelayCompensation::Off).unwrap();
+        let timing = calculator
+            .fd(nominal, data, DelayCompensation::Off)
+            .unwrap();
         assert_eq!(
             timing.nominal.timing,
             NominalBitTiming::new(50, 255, 64, 64).unwrap()
         );
-        assert_eq!(
-            timing.data.timing,
-            DataBitTiming::new(8, 31, 8, 8).unwrap()
-        );
+        assert_eq!(timing.data.timing, DataBitTiming::new(8, 31, 8, 8).unwrap());
         // 320 clocks per bit, at most 2 * 49 with the compensation
         assert_eq!(
             calculator.fd(nominal, data, DelayCompensation::AtSamplePoint),

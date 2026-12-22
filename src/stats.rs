@@ -165,10 +165,8 @@ mod counting {
         fn attach(&self, counters: &'static Counters<CanEvent>, psr: Psr) {
             self.error_passive.store(psr.ep(), Ordering::Relaxed);
             self.bus_off.store(psr.bo(), Ordering::Relaxed);
-            self.counters.store(
-                core::ptr::from_ref(counters).cast_mut(),
-                Ordering::Release,
-            );
+            self.counters
+                .store(core::ptr::from_ref(counters).cast_mut(), Ordering::Release);
         }
 
         #[inline]

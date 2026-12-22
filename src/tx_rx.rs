@@ -213,11 +213,7 @@ impl<M: Transmit> FdCan<M> {
     /// TXFQS.TFQPI is the index of the element to write next, counted from the start of the TX buffer section, so
     /// on H7 it lies behind the dedicated buffers (Bosch M_CAN user manual, "Tx FIFO"). The FIFO is used in FIFO
     /// mode (TXBC.TFQM = 0, the reset value); the queue mode isn't supported.
-    pub fn transmit(
-        &mut self,
-        tx_header: TxFrameHeader,
-        data: &[u8],
-    ) -> Result<TxRequest, Error> {
+    pub fn transmit(&mut self, tx_header: TxFrameHeader, data: &[u8]) -> Result<TxRequest, Error> {
         #[cfg(feature = "h7")]
         if self.config.layout.tx_fifo_or_queue_len == 0 {
             return Err(Error::NoTxFifo);

@@ -30,10 +30,10 @@ pub mod embassy;
 pub mod id;
 pub mod interrupt;
 mod message_ram_layout;
-pub mod stats;
-pub mod rx_fifo_config;
 #[cfg(feature = "h7")]
 pub mod rx_buffer;
+pub mod rx_fifo_config;
+pub mod stats;
 pub mod status;
 pub mod timestamp;
 pub mod tx_completion;
@@ -41,14 +41,14 @@ pub mod tx_event;
 pub mod tx_queue_time;
 pub mod tx_rx;
 
-pub use bit_timing::{
-    BitRate, BitTimingCalculator, BitTimingTarget, BitTimingTolerance, DelayCompensation,
-    FdBitTiming,
-};
 #[cfg(all(feature = "asynchronous", feature = "h7"))]
 pub use asynchronous::RxBufferReceiver;
 #[cfg(feature = "asynchronous")]
 pub use asynchronous::RxFifoReceiver;
+pub use bit_timing::{
+    BitRate, BitTimingCalculator, BitTimingTarget, BitTimingTolerance, DelayCompensation,
+    FdBitTiming,
+};
 pub use config::{BitTimingError, DataBitTiming, NominalBitTiming, TransceiverDelayCompensation};
 pub use fdcan::{
     BusMonitoringMode, ConfigMode, Error, ExternalLoopbackMode, FdCan, FdCanInstance,
@@ -64,9 +64,9 @@ pub use message_ram_layout::RxFifo;
 pub use message_ram_layout::TxBufferIdx;
 #[cfg(feature = "h7")]
 pub use message_ram_layout::{DataFieldSize, MessageRamLayout};
+pub use rx_fifo_config::{RxFifoConfig, RxFifoMode};
 #[cfg(feature = "stats")]
 pub use stats::CanEvent;
-pub use rx_fifo_config::{RxFifoConfig, RxFifoMode};
 pub use status::{
     Activity, ErrorCounters, ErrorState, LastErrorCode, ProtocolStatus, StatusReader,
 };

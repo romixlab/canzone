@@ -66,8 +66,7 @@ fn frame_time(
     for start in &mut starts {
         let mut received = [0; 64];
         let frame = loop {
-            if let Some((frame, _)) =
-                defmt::unwrap!(can.receive_fifo(RxFifo::Fifo0, &mut received))
+            if let Some((frame, _)) = defmt::unwrap!(can.receive_fifo(RxFifo::Fifo0, &mut received))
             {
                 break frame;
             }
