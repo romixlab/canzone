@@ -202,6 +202,20 @@ mod tests {
         defmt::assert!(!defmt::unwrap!(can.recover_from_bus_off()), "not bus-off");
     }
 
+    /// Automatic recovery when Bus_Off is taken before the interrupt handler sees it: the vectors stay masked (E3).
+    #[test]
+    fn bus_off_automatic_recovery_by_polling(mut board: Board) {
+        let (mut can, tx) = setup(&mut board, |c| c.set_automatic_bus_off_recovery(true));
+        let frame = request(&mut can, tx);
+        let timeout = Duration::from_millis(50);
+        defmt::assert!(poll_until(timeout, || can.is_bus_off()));
+        defmt::assert_eq!(can.abort_blocking(&frame), Ok(TxOutcome::NotSent));
+        defmt::assert!(can.is_bus_off(), "no recovery before the flag is taken");
+        let taken = can.take_interrupt_flags(Interrupts::BUS_OFF);
+        defmt::assert!(taken.contains(Interrupts::BUS_OFF));
+        defmt::assert!(poll_until(timeout, || !can.is_bus_off()), "no recovery");
+    }
+
     /// Automatic recovery from the interrupt handler, observed with the async waits (E3, I1, I3).
     #[test]
     fn bus_off_automatic_recovery(mut board: Board) {
