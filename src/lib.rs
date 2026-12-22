@@ -67,9 +67,9 @@ pub use message_ram_layout::RxFifo;
 pub use message_ram_layout::TxBufferIdx;
 #[cfg(feature = "h7")]
 pub use message_ram_layout::{DataFieldSize, MessageRamLayout};
+pub use power::SleepMode;
 #[cfg(feature = "h7")]
 pub use ram_errors::{RamError, RamErrorKind};
-pub use power::SleepMode;
 pub use rx_fifo_config::{RxFifoConfig, RxFifoMode};
 #[cfg(feature = "stats")]
 pub use stats::CanEvent;

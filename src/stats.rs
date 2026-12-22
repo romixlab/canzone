@@ -19,12 +19,12 @@
 //! An instance without counters costs one load and a branch per hook. Without the `stats` feature, or with the
 //! `disabled` feature of `cnt`, nothing is left.
 
+#[cfg(all(feature = "h7", not(feature = "stats")))]
+pub(crate) use compiled_out::ram_error;
 #[cfg(not(feature = "stats"))]
 pub(crate) use compiled_out::{
     after_tx_request, before_tx_request, frame_received, on_flags, on_power_up,
 };
-#[cfg(all(feature = "h7", not(feature = "stats")))]
-pub(crate) use compiled_out::ram_error;
 #[cfg(feature = "stats")]
 pub use counting::CanEvent;
 #[cfg(all(feature = "h7", feature = "stats"))]
