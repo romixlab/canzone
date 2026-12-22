@@ -66,6 +66,7 @@ its relevance for analyzers vs. nodes, and its test coverage.
 | `hil/bus_errors/` | Error counter and bus-off checks shared by the HIL crates |
 | `hil/bit_timing.rs` | Bit timing checks, included by the `bit_timing` test of each HIL crate |
 | `examples/h7_embassy/` | Separate crate (own `Cargo.lock`, toolchain and `.cargo/config.toml`) for STM32H725IG |
+| `examples/g0_embassy/` | The same for STM32G0B1: NUCLEO-G0B1RE, or B129A with `--no-default-features --features b129a` |
 
 ## Building
 
@@ -89,6 +90,7 @@ cargo run --manifest-path tools/gen-pac/Cargo.toml -- --check
 
 # Example (run from its directory, it pins its own target and runner)
 cd examples/h7_embassy && cargo build
+cd examples/g0_embassy && cargo build
 
 # HIL tests (board + probe attached, see Testing below)
 cd hil/b135 && cargo build --tests   # always

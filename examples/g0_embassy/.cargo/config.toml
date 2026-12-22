@@ -1,0 +1,9 @@
+[target.thumbv6m-none-eabi]
+# B129A: CARGO_TARGET_THUMBV6M_NONE_EABI_RUNNER="probe-rs run --chip STM32G0B1CEUx"
+runner = "probe-rs run --chip STM32G0B1RETx"
+
+[build]
+target = "thumbv6m-none-eabi"
+
+[env]
+DEFMT_LOG = "info"

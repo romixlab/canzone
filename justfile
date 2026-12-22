@@ -45,11 +45,14 @@ lint:
     cargo clippy --manifest-path hil/common/Cargo.toml --all-targets -- -D warnings
     cargo clippy --manifest-path hil/host/Cargo.toml --all-targets -- -D warnings
 
-# Build the firmware crates: the HIL tests of each board and the H7 example (no board needed)
+# `--tests` leaves out the tests that need a second node or jumpers, so they are named.
+# Build the firmware crates: the HIL tests of each board and the examples (no board needed)
 mcu:
-    cd hil/b129 && cargo build --locked --tests
-    cd hil/b135 && cargo build --locked --tests
+    cd hil/b129 && cargo build --locked --tests --test bus --test id_sweep_bus --test single_wire
+    cd hil/b135 && cargo build --locked --tests --test bus --test id_sweep_bus
     cd examples/h7_embassy && cargo build --locked
+    cd examples/g0_embassy && cargo build --locked
+    cd examples/g0_embassy && cargo build --locked --no-default-features --features b129a
 
 # A library: nothing to put on PATH, install is a build check
 install:

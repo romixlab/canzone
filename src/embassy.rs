@@ -1,6 +1,7 @@
 //! Helpers for firmware built on embassy-stm32.
 
-/// Connects an FDCAN instance to its pins for good, embassy-stm32 checks that they belong together.
+/// Connects an FDCAN instance to its pins for good. embassy-stm32 checks that they are a TX and an RX pin of an FDCAN,
+/// but not that both are of the same instance.
 ///
 /// Call it while the instance is in Config mode or not used yet, its TX is recessive then.
 ///
