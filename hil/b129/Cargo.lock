@@ -658,12 +658,23 @@ dependencies = [
  "embassy-time",
  "embedded-test",
  "hil-common",
+ "hil-timestamps",
  "portable-atomic",
 ]
 
 [[package]]
 name = "hil-common"
 version = "0.1.0"
+
+[[package]]
+name = "hil-timestamps"
+version = "0.1.0"
+dependencies = [
+ "canzone",
+ "critical-section",
+ "defmt 1.1.1",
+ "embassy-time",
+]
 
 [[package]]
 name = "ident_case"

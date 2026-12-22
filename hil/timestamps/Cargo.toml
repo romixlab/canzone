@@ -1,0 +1,13 @@
+[package]
+name = "hil-timestamps"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Timestamp and TX event checks shared by the HIL crates of every board (FEATURES.md S1 to S4, X5)"
+
+[dependencies]
+# the board's crate selects the chip
+canzone = { path = "../..", default-features = false, features = ["defmt"] }
+critical-section = "1.2"
+defmt = "1.1.1"
+embassy-time = "0.5.1"

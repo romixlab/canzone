@@ -26,8 +26,13 @@ test = false # needs two boards: `cargo test --test bus`, see hil/run-bus.sh
 name = "idle_bus"
 harness = false
 
+[[test]]
+name = "timestamps"
+harness = false
+
 [dependencies]
 hil-common = { path = "../common" }
+hil-timestamps = { path = "../timestamps" }
 canzone = { path = "../..", features = ["g0", "embassy", "defmt"] }
 embassy-stm32 = { version = "0.6.0", features = ["defmt", "time-driver-tim2", "stm32g0b1ce", "memory-x", "unstable-pac"] }
 embassy-time = { version = "0.5.1", features = ["defmt", "defmt-timestamp-uptime", "tick-hz-32_768"] }

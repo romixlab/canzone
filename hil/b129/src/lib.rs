@@ -1,8 +1,7 @@
 //! B129A board support for the HIL tests: clocks, FDCAN1 bring-up and the transceiver standby pin.
 //! Pinout and hardware notes: boards/b129.md.
 //!
-//! The g0 driver has no frame TX/RX yet (FEATURES.md R5), so these tests cover bring-up, modes, bit timing and
-//! status on a real transceiver. Frame tests follow with R5 (FEATURES.md Q5a).
+//! Tests: `bring_up` and `idle_bus` (modes, status on a real transceiver), `loopback`, `timestamps`, `bus` (Q5a).
 #![no_std]
 
 use defmt_rtt as _;
@@ -82,6 +81,12 @@ impl Board {
         embassy_time::block_for(embassy_time::Duration::from_millis(5));
     }
 
+    /// See [start_tim3].
+    pub fn start_tim3(&mut self) {
+        // SAFETY: nothing else uses TIM3, and every test starts it once.
+        start_tim3(unsafe { self.peripherals.TIM3.clone_unchecked() });
+    }
+
     /// Connects FDCAN1 to its pins (TX PD1, RX PB8, boards/b129.md). Only needed when the core uses the pins,
     /// not in internal loopback. TX is recessive while the instance is in Config mode.
     pub fn connect_fdcan1_pins(&mut self) {
@@ -99,6 +104,17 @@ impl Board {
         can.set_data_bit_timing(defmt::unwrap!(DataBitTiming::new(1, 4, 1, 1)));
         can
     }
+}
+
+/// TIM3 free-running at 1 MHz over 16 bits, the timestamp counter of the FDCAN (FEATURES.md S2). It runs until the
+/// reset before the next test.
+fn start_tim3(tim3: embassy_stm32::Peri<'static, embassy_stm32::peripherals::TIM3>) {
+    let mut timer = embassy_stm32::timer::low_level::Timer::new(tim3);
+    timer.set_tick_freq(Hertz::mhz(1));
+    timer.set_max_compare_value(u16::MAX);
+    timer.start();
+    // dropping the timer would stop its clock
+    core::mem::forget(timer);
 }
 
 /// Classic CAN data frame header.

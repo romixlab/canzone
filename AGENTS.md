@@ -48,12 +48,14 @@ its relevance for analyzers vs. nodes, and its test coverage.
 | `src/message_ram_builder.rs` | Const typestate builder for the H7 message RAM layout |
 | `src/message_ram_layout.rs` | `MessageRamLayout`, element accessors, `TxBufferIdx` |
 | `src/tx_rx.rs` | Transmit / receive (RX is mostly commented-out code to port) |
+| `src/timestamp.rs`, `src/tx_event.rs` | Timestamp counter and its extension over the wrap, TX events of marked frames |
 | `src/asynchronous.rs`, `src/embassy.rs` | Interrupt handler and wakers, embassy helpers |
 | `src/pac/` | Generated registers (full + lite FDCAN, trimmed RCC), message RAM bitfields, address mapping, register-map host tests |
 | `boards/` | HIL test board pinouts and hardware notes (one file per `BnnnR` board number) |
 | `tools/netlist.py` | KiCad netlist inspector used to extract board pinouts |
 | `tools/gen-pac/` | Rust generator for `src/pac` from a pinned stm32-metapac (own `Cargo.lock`, `-- --check` to verify) |
 | `hil/<board>/` | HIL test crates (embedded-test + probe-rs), own `Cargo.lock`, toolchain and `.cargo/config.toml`. Run with `cargo test` from the crate directory |
+| `hil/common/`, `hil/timestamps/` | Frame set and timestamp checks shared by the HIL crates |
 | `examples/h7_embassy/` | Separate crate (own `Cargo.lock`, toolchain and `.cargo/config.toml`) for STM32H725IG |
 
 ## Building

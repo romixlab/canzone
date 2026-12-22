@@ -75,6 +75,12 @@ impl Board {
 }
 
 impl Board {
+    /// See [start_tim3].
+    pub fn start_tim3(&mut self) {
+        // SAFETY: nothing else uses TIM3, and every test starts it once.
+        start_tim3(unsafe { self.peripherals.TIM3.clone_unchecked() });
+    }
+
     /// Connects FDCAN1 to its pins (TX PB9, RX PB8, boards/b135.md). Only needed when the core uses the pins,
     /// not in internal loopback. TX is recessive while the instance is in Config mode.
     pub fn connect_fdcan1_pins(&mut self) {
@@ -156,6 +162,17 @@ pub const IDS: [Id; 6] = [
     Id::Extended(ExtendedId::MAX),
 ];
 
+/// TIM3 free-running at 1 MHz over 16 bits, the timestamp counter of the FDCAN (FEATURES.md S2). It runs until the
+/// reset before the next test.
+fn start_tim3(tim3: embassy_stm32::Peri<'static, embassy_stm32::peripherals::TIM3>) {
+    let mut timer = embassy_stm32::timer::low_level::Timer::new(tim3);
+    timer.set_tick_freq(Hertz::mhz(1));
+    timer.set_max_compare_value(u16::MAX);
+    timer.start();
+    // dropping the timer would stop its clock
+    core::mem::forget(timer);
+}
+
 /// Classic CAN data frame header.
 pub fn classic(id: Id) -> TxFrameHeader {
     TxFrameHeader {
@@ -194,6 +211,26 @@ pub fn layout(
             .ok()
     );
     (layout, idx)
+}
+
+/// 8 elements each in FIFO0 and the TX FIFO, with `size` bytes of data, and `tx_events` TX events. No filters and no
+/// dedicated TX buffers.
+pub fn fifo_layout(board: &mut Board, size: DataFieldSize, tx_events: u8) -> MessageRamLayout {
+    let builder = defmt::unwrap!(board.builder.take());
+    let (layout, _) = defmt::unwrap!(
+        builder
+            .allocate_11bit_filters(0)
+            .and_then(|b| b.allocate_29bit_filters(0))
+            .and_then(|b| b.allocate_rx_fifo0_buffers(8, size))
+            .and_then(|b| b.allocate_rx_fifo1_buffers(0, size))
+            .map(|b| b.skip_dedicated_buffers())
+            .and_then(|b| b.allocate_tx_event_fifo_buffers(tx_events))
+            .map(|b| b.tx_buffer_element_size(size))
+            .and_then(|b| b.allocate_fifo_or_queue(8))
+            .and_then(|b| b.allocate_triggers(0))
+            .ok()
+    );
+    layout
 }
 
 /// FDCAN1 in Config mode at 1 Mbit/s nominal and 4 Mbit/s data (64 MHz kernel clock), with `layout`.
