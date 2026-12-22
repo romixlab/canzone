@@ -121,6 +121,24 @@ mod tests {
         ]);
     }
 
+    /// A loss from before the counters were given doesn't count, the next one does.
+    #[test]
+    fn flags_from_before_do_not_count(mut board: Board) {
+        let can = board.fdcan1_config();
+        let mut can = defmt::unwrap!(can.into_internal_loopback());
+        for _ in 0..5 {
+            send_one(&mut can, header());
+        }
+        let lost = Interrupts::rx_fifo_message_lost(RxFifo::Fifo0);
+        defmt::assert!(can.interrupt_flags().contains(lost));
+        can.count_events(&COUNTERS);
+        can.take_interrupt_flags(Interrupts::ALL);
+        assert_counts(&[]);
+        send_one(&mut can, header());
+        can.take_interrupt_flags(Interrupts::ALL);
+        assert_counts(&[(CanEvent::FramesSent, 1), (CanEvent::RxFifo0Lost, 1)]);
+    }
+
     /// In overwrite mode the controller drops frames without a flag: of 5 frames 2 are read, none counts as lost (Y6).
     #[test]
     fn overwritten_frames_do_not_count(mut board: Board) {

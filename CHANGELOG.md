@@ -18,6 +18,7 @@ All notable changes to this crate are recorded here, newest first. The format fo
 - `transmit_async` and `write_tx_buffer_async` wait for a free place; `cancel` and async `abort` cancel one frame. (X4, X3)
 - `TxQueueTimes`: how long a marked frame waited in the TX queue, from its request to its start. (X6)
 - `stats` feature: `FdCan::count_events` counts frames, losses and bus errors per instance in `cnt` counters. (E6, Y6)
+- `count_events` no longer counts events from before the call whose flags were still set. (E6)
 - RX FIFO watermark on H7: `RxFifoConfig::watermark` sets the fill level of `Interrupts::rx_fifo_watermark`. (Y4)
 - RX FIFO overwrite mode with `set_rx_fifo_config`: a full FIFO drops its oldest frame, reads never return a torn one. (Y5)
 - Dedicated RX buffers on H7: `set_rx_buffer_filter` stores an ID in a buffer, `receive_buffer` takes the frame. (Y2)
