@@ -9,6 +9,7 @@ mod tests {
     use core::num::NonZeroU8;
 
     use canzone::config::FrameTransmissionConfig;
+    use canzone::pac::fdcan::Fdcan;
     use canzone::{
         DataFieldSize, FdCan, InternalLoopbackMode, Interrupts, RxFifo, RxFifoConfig, RxFifoMode,
     };
@@ -50,6 +51,14 @@ mod tests {
         let lost_flag = checks::overwrite_keeps_the_newest(&mut can, ELEMENTS);
         // Not measured on the H7 yet (FEATURES.md Y5), so no assert.
         defmt::info!("an overwrite sets the message lost flag: {}", lost_flag);
+    }
+
+    #[test]
+    fn overwrite_and_late_acknowledge(mut board: Board) {
+        let mut can = loopback(&mut board, checks::OVERWRITE);
+        // SAFETY: the address of FDCAN1, whose clock the driver enabled.
+        let regs = unsafe { Fdcan::from_ptr(embassy_stm32::pac::FDCAN1.as_ptr()) };
+        checks::overwrite_and_late_acknowledge(&mut can, regs, ELEMENTS);
     }
 
     #[test]

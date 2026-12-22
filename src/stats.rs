@@ -13,6 +13,9 @@
 //! `cnt read` shows them over the debug probe, `Counters::get` reads them in the firmware. The firmware depends on the
 //! same version of `cnt` and links with `-Tcnt.x`, see its README.
 //!
+//! On Armv6-M (G0) a count takes a short critical section, so the firmware provides a `critical-section`
+//! implementation.
+//!
 //! An instance without counters costs one load and a branch per hook. Without the `stats` feature, or with the
 //! `disabled` feature of `cnt`, nothing is left.
 
@@ -144,6 +147,8 @@ mod counting {
         counters: AtomicPtr<Counters<CanEvent>>,
         /// TX buffers requested and not yet counted as sent.
         requested: AtomicU32,
+        /// Interrupt flags that were already set when the counters were given: they stand for something earlier.
+        stale: AtomicU32,
         /// PSR.EP and PSR.BO when last looked at.
         error_passive: AtomicBool,
         bus_off: AtomicBool,
@@ -156,17 +161,27 @@ mod counting {
             Self {
                 counters: AtomicPtr::new(core::ptr::null_mut()),
                 requested: AtomicU32::new(0),
+                stale: AtomicU32::new(0),
                 error_passive: AtomicBool::new(false),
                 bus_off: AtomicBool::new(false),
             }
         }
 
         #[inline]
-        fn attach(&self, counters: &'static Counters<CanEvent>, psr: Psr) {
+        fn attach(
+            &self,
+            counters: &'static Counters<CanEvent>,
+            flags: impl Fn() -> Interrupts,
+            psr: impl FnOnce() -> Psr,
+        ) {
+            self.stale.store(flags().bits(), Ordering::Relaxed);
+            let psr = psr();
             self.error_passive.store(psr.ep(), Ordering::Relaxed);
             self.bus_off.store(psr.bo(), Ordering::Relaxed);
             self.counters
                 .store(core::ptr::from_ref(counters).cast_mut(), Ordering::Release);
+            // The interrupt handler may have cleared some before it found the counters.
+            self.stale.fetch_and(flags().bits(), Ordering::AcqRel);
         }
 
         #[inline]
@@ -194,18 +209,34 @@ mod counting {
             if flags.intersects(Interrupts::TX_COMPLETED) {
                 self.count_sent(counters, txbto());
             }
+            let stale = self.stale.fetch_and(!flags.bits(), Ordering::AcqRel);
+            let stale = Interrupts::from_bits_truncate(stale);
             for (source, event) in FLAGGED {
-                counters.count_if(flags.intersects(source), event);
+                if flags.difference(stale).intersects(source) {
+                    add(counters, event, 1);
+                }
             }
             if flags.intersects(Interrupts::ERROR_PASSIVE.union(Interrupts::BUS_OFF)) {
                 let psr = psr();
                 if flags.intersects(Interrupts::ERROR_PASSIVE) {
-                    let entered = entered(&self.error_passive, psr.ep());
-                    counters.count_if(entered, CanEvent::ErrorPassive);
+                    let entered = entered(
+                        &self.error_passive,
+                        psr.ep(),
+                        stale.intersects(Interrupts::ERROR_PASSIVE),
+                    );
+                    if entered {
+                        add(counters, CanEvent::ErrorPassive, 1);
+                    }
                 }
                 if flags.intersects(Interrupts::BUS_OFF) {
-                    let entered = entered(&self.bus_off, psr.bo());
-                    counters.count_if(entered, CanEvent::BusOff);
+                    let entered = entered(
+                        &self.bus_off,
+                        psr.bo(),
+                        stale.intersects(Interrupts::BUS_OFF),
+                    );
+                    if entered {
+                        add(counters, CanEvent::BusOff, 1);
+                    }
                 }
             }
         }
@@ -215,17 +246,34 @@ mod counting {
         fn count_sent(&self, counters: &Counters<CanEvent>, transmitted: u32) {
             let sent = self.requested.fetch_and(!transmitted, Ordering::AcqRel) & transmitted;
             if sent != 0 {
-                counters.add(CanEvent::FramesSent, sent.count_ones().into());
+                add(counters, CanEvent::FramesSent, sent.count_ones().into());
             }
         }
     }
 
-    /// Whether a state was entered, given that its "changed" flag is set. The flag fires on entering and on leaving, so
-    /// "not set, and wasn't set before" means entered and left again.
+    /// Adds `n` to a counter. Every count of the driver goes through here.
+    ///
+    /// The thread and an interrupt handler may add to the same counter. Without atomic read-modify-write instructions
+    /// (Armv6-M: G0) `cnt` loads, adds and stores, so an interrupt in between would lose a count.
     #[inline]
-    fn entered(before: &AtomicBool, now: bool) -> bool {
+    fn add(counters: &Counters<CanEvent>, event: CanEvent, n: u64) {
+        #[cfg(target_has_atomic = "32")]
+        counters.add(event, n);
+        #[cfg(not(target_has_atomic = "32"))]
+        critical_section::with(|_| counters.add(event, n));
+    }
+
+    /// Whether a state was entered, given that its "changed" flag is set. The flag fires on entering and on leaving, so
+    /// "not set, and wasn't set before" means entered and left again. A `stale` flag may be about an earlier change,
+    /// then only the states tell.
+    #[inline]
+    fn entered(before: &AtomicBool, now: bool, stale: bool) -> bool {
         let before = before.swap(now, Ordering::Relaxed);
-        now || !before
+        if stale {
+            now && !before
+        } else {
+            now || !before
+        }
     }
 
     #[inline]
@@ -259,7 +307,7 @@ mod counting {
     #[inline]
     pub(crate) fn frame_received(instance: FdCanInstance) {
         if let Some(counters) = stats(instance).counters() {
-            counters.count(CanEvent::FramesReceived);
+            add(counters, CanEvent::FramesReceived, 1);
         }
     }
 
@@ -287,7 +335,8 @@ mod counting {
     }
 
     impl<M> FdCan<M> {
-        /// Counts this instance's frames and errors in `counters` from now on. See [CanEvent].
+        /// Counts this instance's frames and errors in `counters` from now on. See [CanEvent]. Interrupt flags that are
+        /// already set don't count.
         ///
         /// The counters stay with the instance across mode changes. Enable [CanEvent::INTERRUPTS] to feed them.
         ///
@@ -297,7 +346,12 @@ mod counting {
         /// Poll a source or let [on_interrupt](crate::on_interrupt) handle it, not both: an event that falls between
         /// reading and clearing its flag may count twice.
         pub fn count_events(&mut self, counters: &'static Counters<CanEvent>) {
-            stats(self.instance).attach(counters, read_psr(self.instance));
+            let instance = self.instance;
+            stats(instance).attach(
+                counters,
+                || Interrupts::from_bits_truncate(instance.regs().ir().read().0),
+                || read_psr(instance),
+            );
         }
     }
 
@@ -395,12 +449,55 @@ mod counting {
             static CNT: Counters<CanEvent> = cnt::counters!(CanEvent, attach);
             let stats = Stats::new();
             assert!(stats.counters().is_none());
-            stats.attach(&CNT, psr(true, true));
+            stats.attach(&CNT, || Interrupts::NONE, || psr(true, true));
             let counters = stats.counters().expect("attached");
             assert!(core::ptr::eq(counters, &CNT));
             let both = Interrupts::ERROR_PASSIVE | Interrupts::BUS_OFF;
             stats.count_flags(counters, both, || psr(false, false), no_txbto);
             assert_counts(&CNT, &[]);
+        }
+
+        /// Flags set before the counters were given are about earlier events, the next ones count.
+        #[test]
+        fn flags_from_before_attach_do_not_count() {
+            static CNT: Counters<CanEvent> = cnt::counters!(CanEvent, stale_flags);
+            let once = |event| (event, u64::from(event != CanEvent::FramesReceived));
+            let flags = CanEvent::INTERRUPTS.difference(Interrupts::TX_COMPLETED);
+            // the states were entered before, or entered and left
+            for state in [true, false] {
+                CNT.clear();
+                let stats = Stats::new();
+                stats.attach(&CNT, || flags, || psr(state, state));
+                stats.count_flags(&CNT, flags, || psr(state, state), no_txbto);
+                assert_counts(&CNT, &[]);
+                stats.count_flags(&CNT, flags, || psr(true, true), no_txbto);
+                let mut expected = CanEvent::ALL.map(once);
+                expected[1] = (CanEvent::FramesSent, 0);
+                assert_counts(&CNT, &expected);
+            }
+        }
+
+        /// A state entered after the counters were given counts, even if its flag was still set from before.
+        #[test]
+        fn state_entered_behind_a_stale_flag_counts() {
+            static CNT: Counters<CanEvent> = cnt::counters!(CanEvent, stale_state);
+            let stats = Stats::new();
+            let both = Interrupts::ERROR_PASSIVE | Interrupts::BUS_OFF;
+            stats.attach(&CNT, || both, || psr(false, false));
+            stats.count_flags(&CNT, both, || psr(true, true), no_txbto);
+            assert_counts(&CNT, &[(CanEvent::ErrorPassive, 1), (CanEvent::BusOff, 1)]);
+        }
+
+        /// The interrupt handler cleared the flag while the counters were being given: the next one is a new event.
+        #[test]
+        fn flag_cleared_during_attach_is_not_stale() {
+            static CNT: Counters<CanEvent> = cnt::counters!(CanEvent, cleared_flag);
+            let stats = Stats::new();
+            let lost = Interrupts::RX_FIFO0_MESSAGE_LOST;
+            let ir = core::cell::Cell::new(lost);
+            stats.attach(&CNT, || ir.replace(Interrupts::NONE), || psr(false, false));
+            stats.count_flags(&CNT, lost, no_psr, no_txbto);
+            assert_counts(&CNT, &[(CanEvent::RxFifo0Lost, 1)]);
         }
 
         /// TXBTO keeps its bits until the buffer is requested again: every request counts once.

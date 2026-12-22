@@ -12,6 +12,8 @@ bitfield-struct = "0.13"
 portable-atomic = { version = "1.15", default-features = false }
 # Driver counters. Not renamed: its macros refer to `cnt`.
 cnt = { version = "0.5.1", optional = true }
+# Counting on Armv6-M (G0), where `cnt` has no atomic add
+critical-section = { version = "1.2", optional = true }
 embassy-sync = { version = "0.8", optional = true }
 defmt = { version = "1.1", optional = true }
 # CAN FD lengths as a typed set (OneOf<CanFdLengths>) and their DLC (CanFdDlc). By git without a rev: Cargo.lock pins
@@ -35,4 +37,4 @@ defmt = ["dep:defmt"]
 asynchronous = ["dep:embassy-sync"]
 embassy = ["asynchronous"]
 # Frame and error counters (`FdCan::count_events`). The firmware links with `-Tcnt.x`.
-stats = ["dep:cnt"]
+stats = ["dep:cnt", "dep:critical-section"]
