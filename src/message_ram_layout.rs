@@ -267,6 +267,30 @@ impl Claims {
     }
 }
 
+/// The dedicated TX buffers of each instance that hold a frame, bit n for buffer n (FEATURES.md X1). The others are
+/// zero, which the controller would send as a frame with the ID 0.
+#[cfg(feature = "h7")]
+static WRITTEN_TX_BUFFERS: [AtomicU32; FdCanInstance::COUNT] =
+    [const { AtomicU32::new(0) }; FdCanInstance::COUNT];
+
+#[cfg(feature = "h7")]
+impl<M> FdCan<M> {
+    /// Call it once a frame is in `buffer`, a buffer of this instance's layout.
+    pub(crate) fn mark_tx_buffer_written(&mut self, buffer: TxBufferIdx) {
+        // A layout has at most 32 TX buffers.
+        WRITTEN_TX_BUFFERS[self.instance as usize].fetch_or(1 << buffer.idx, Ordering::Relaxed);
+    }
+
+    /// [Error::TxBufferNotWritten] unless `buffer`, a buffer of this instance's layout, holds a frame.
+    pub(crate) fn check_tx_buffer_written(&self, buffer: TxBufferIdx) -> Result<(), Error> {
+        let written = WRITTEN_TX_BUFFERS[self.instance as usize].load(Ordering::Relaxed);
+        if written & 1 << buffer.idx == 0 {
+            return Err(Error::TxBufferNotWritten);
+        }
+        Ok(())
+    }
+}
+
 #[cfg(feature = "h7")]
 impl FdCan<crate::ConfigMode> {
     /// Gives this instance's message RAM back, for the layouts of other instances (FEATURES.md R3).
@@ -287,6 +311,7 @@ impl FdCan<crate::ConfigMode> {
         crate::rx_buffer::discard_all(self.can);
         #[cfg(feature = "asynchronous")]
         crate::asynchronous::on_reset(self.instance);
+        WRITTEN_TX_BUFFERS[self.instance as usize].store(0, Ordering::Relaxed);
         self.zero_msg_ram(words);
     }
 }
@@ -899,8 +924,11 @@ mod claim_tests {
     #[test]
     fn a_refused_layout_changes_nothing() {
         let mut regs = [0u32; 0x400 / 4];
+        let block = regs.as_mut_ptr();
         // SAFETY: the block covers every FDCAN register and outlives `can`.
-        let registers = unsafe { crate::pac::fdcan::Fdcan::from_ptr(regs.as_mut_ptr().cast()) };
+        let registers = unsafe { crate::pac::fdcan::Fdcan::from_ptr(block.cast()) };
+        // SAFETY: every index is inside the block, which outlives the closure.
+        let written = || (0..0x400 / 4).any(|i| unsafe { block.add(i).read_volatile() } != 0);
         let mut can = FdCan::<crate::ConfigMode> {
             can: registers,
             instance: FdCan3,
@@ -920,10 +948,67 @@ mod claim_tests {
         assert_eq!(can.set_layout(layout), Err(Error::LayoutOverlaps));
         assert_eq!(can.config.layout, MessageRamLayout::default());
         assert_eq!(CLAIMS.get(FdCan3), 0..0);
+
+        // A whole configuration with this layout is refused before its other settings are written or stored.
+        let mut config = crate::config::FdCanConfig::default()
+            .set_timestamp_source(crate::config::TimestampSource::FromTIM3);
+        config.layout = layout;
+        config.rx_fifo0.watermark = core::num::NonZeroU8::new(1);
+        assert_eq!(can.apply_config(config), Err(Error::LayoutOverlaps));
+        config.rx_fifo0.watermark = core::num::NonZeroU8::new(2);
+        assert_eq!(
+            can.apply_config(config),
+            Err(Error::RxFifoWatermarkOutOfRange)
+        );
+        assert_eq!(can.config.rx_fifo0.watermark, None);
+        assert_eq!(
+            can.config.timestamp_source,
+            crate::config::TimestampSource::None
+        );
+        assert!(!written());
         assert_eq!(can.release_layout(), Ok(()));
         assert_eq!(CLAIMS.claim(FdCan1, 0..0), Ok(()));
         // Only an empty layout was written: no start address, no FIFO.
         assert_eq!(registers.rxfc(0).read().0, 0);
+    }
+
+    /// A dedicated TX buffer is requested again only with a frame in it. The layout has no words here, as the message
+    /// RAM does not exist on the host. FDCAN3 because no other test clears its elements, buffer 20 because none
+    /// requests it.
+    #[test]
+    fn an_empty_tx_buffer_is_not_sent() {
+        let mut regs = [0u32; 0x400 / 4];
+        // SAFETY: the block covers every FDCAN register and outlives the drivers.
+        let registers = unsafe { crate::pac::fdcan::Fdcan::from_ptr(regs.as_mut_ptr().cast()) };
+        let mut config = crate::config::FdCanConfig::default();
+        config.layout.tx_buffers_len = 21;
+        let mut can = FdCan::<crate::InternalLoopbackMode> {
+            can: registers,
+            instance: FdCan3,
+            config,
+            _mode: core::marker::PhantomData,
+        };
+        let buffer = |idx| TxBufferIdx {
+            instance: FdCan3,
+            idx,
+        };
+        let not_written = Err(Error::TxBufferNotWritten);
+        assert_eq!(can.tx_buffer_pend(buffer(20)), not_written);
+        assert_eq!(registers.txbar().read().0, 0);
+
+        can.mark_tx_buffer_written(buffer(20));
+        assert_eq!(can.tx_buffer_pend(buffer(19)), not_written);
+        assert!(can.tx_buffer_pend(buffer(20)).is_ok());
+        assert_eq!(registers.txbar().read().0, 1 << 20);
+        // The controller has sent it.
+        registers.txbar().modify(|w| w.0 = 0);
+        registers.txbto().modify(|w| w.0 = 1 << 20);
+
+        let mut can = can.into_mode::<crate::ConfigMode>();
+        can.rewrite_message_ram();
+        let mut can = can.into_mode::<crate::InternalLoopbackMode>();
+        assert_eq!(can.tx_buffer_pend(buffer(20)), not_written);
+        assert_eq!(registers.txbar().read().0, 0);
     }
 
     /// The watermark of a FIFO without elements would never be reached.

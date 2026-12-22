@@ -58,6 +58,8 @@ All notable changes to this crate are recorded here, newest first. The format fo
 - `hil/run-bus.sh`: a receiver that never gets ready is stopped completely, so the next scenario has its probe. (Q5a)
 - The configured timestamp source is applied, and the prescaler divides by its value instead of one more. (S1, S2)
 - A failed `into_config_mode` leaves the node running and turns automatic bus-off recovery on again. (M6)
+- `tx_buffer_pend` refuses a buffer never written with `TxBufferNotWritten`; it sent an empty frame with ID 0. (X1)
+- An `apply_config` that fails leaves all settings as they were. (R3)
 
 ## [0.3.0] - 2026-12-22
 

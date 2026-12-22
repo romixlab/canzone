@@ -776,10 +776,14 @@ impl FdCan<ConfigMode> {
 
     /// Applies the settings of a new FdCanConfig See [`FdCanConfig`]
     ///
-    /// Fails with [Error::WrongInstance] if `config.layout` belongs to another instance, and if an RX FIFO's settings
-    /// don't fit its length ([FdCan::set_rx_fifo_config]).
+    /// Fails with [Error::WrongInstance] if `config.layout` belongs to another instance, with `Error::LayoutOverlaps`
+    /// if it shares words with the layout of another one, and if an RX FIFO's settings don't fit its length
+    /// ([FdCan::set_rx_fifo_config]). All settings stay as they were then.
     #[inline]
     pub fn apply_config(&mut self, config: FdCanConfig) -> Result<(), Error> {
+        // First, because it is all that can fail.
+        #[cfg(feature = "h7")]
+        self.claim_layout(&config)?;
         self.set_data_bit_timing(config.dbtr);
         self.set_nominal_bit_timing(config.nbtr);
         self.set_automatic_retransmit(config.automatic_retransmit);
@@ -949,8 +953,23 @@ impl FdCan<ConfigMode> {
         });
     }
 
+    /// Checks the layout of `config` against its RX FIFO settings and takes the layout's words for this instance.
+    ///
+    /// Changes no RAM, register or setting, and on an error the instance keeps the words it had.
+    #[cfg(feature = "h7")]
+    fn claim_layout(&self, config: &FdCanConfig) -> Result<(), Error> {
+        let layout = &config.layout;
+        if layout.instance.is_some_and(|i| i != self.instance) {
+            return Err(Error::WrongInstance);
+        }
+        config.rx_fifo0.check(layout.rx_fifo0_len)?;
+        config.rx_fifo1.check(layout.rx_fifo1_len)?;
+        crate::message_ram_layout::CLAIMS.claim(self.instance, layout.region())
+    }
+
     /// Configures RAM layout for this instance. When the layout changes, the RAM region it owns is zeroed
-    /// (ECC initialisation), so applying the same layout again keeps what was written in Config mode.
+    /// (ECC initialisation), so applying the same layout again keeps what was written in Config mode. After a change,
+    /// set the filters again, and write a dedicated TX buffer before `tx_buffer_pend`.
     ///
     /// The other instances may keep running: only words that none of them has set a layout for are touched, and the
     /// words of this instance's old layout become free. [FdCan::layout_builder] builds a layout at run time.
@@ -961,13 +980,11 @@ impl FdCan<ConfigMode> {
     #[cfg(feature = "h7")]
     #[inline]
     pub fn set_layout(&mut self, layout: MessageRamLayout) -> Result<(), Error> {
-        if layout.instance.is_some_and(|i| i != self.instance) {
-            return Err(Error::WrongInstance);
-        }
-        self.config.rx_fifo0.check(layout.rx_fifo0_len)?;
-        self.config.rx_fifo1.check(layout.rx_fifo1_len)?;
-        // Nothing below fails, and nothing above changes the RAM or a register.
-        crate::message_ram_layout::CLAIMS.claim(self.instance, layout.region())?;
+        // Nothing below fails.
+        self.claim_layout(&FdCanConfig {
+            layout,
+            ..self.config
+        })?;
         if layout != self.config.layout {
             self.clear_elements(layout.region());
         }
