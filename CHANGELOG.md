@@ -6,6 +6,8 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-23
+
 ### Changed
 
 - **Breaking:** takes `exact_units` 0.2.0: pass its types (`Hz`, `Ppm`, `Fixed`) from that version. (T3)
