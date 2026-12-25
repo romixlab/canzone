@@ -6,6 +6,10 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 ## [Unreleased]
 
+### Added
+
+- `FdCan::bus_off_state` tells a node stopped by bus-off from one whose recovery runs. (E3)
+
 ## [0.5.0] - 2026-12-23
 
 ### Changed
