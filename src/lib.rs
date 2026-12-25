@@ -74,7 +74,7 @@ pub use rx_fifo_config::{RxFifoConfig, RxFifoMode};
 #[cfg(feature = "stats")]
 pub use stats::CanEvent;
 pub use status::{
-    Activity, ErrorCounters, ErrorState, LastErrorCode, ProtocolStatus, StatusReader,
+    Activity, BusOffState, ErrorCounters, ErrorState, LastErrorCode, ProtocolStatus, StatusReader,
 };
 pub use timestamp::TimestampExtender;
 pub use tx_completion::{TxOutcome, TxRequest};

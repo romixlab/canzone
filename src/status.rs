@@ -224,7 +224,40 @@ impl<M> FdCan<M> {
     }
 }
 
+/// Whether a node on the bus is bus-off, and what it waits for. See [FdCan::bus_off_state].
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum BusOffState {
+    /// Not bus-off.
+    OnBus,
+    /// Bus-off, and the recovery has not started: [FdCan::recover_from_bus_off] starts it.
+    Stopped,
+    /// The recovery runs: the node waits for 129 sequences of 11 recessive bits.
+    Recovering,
+}
+
+impl BusOffState {
+    fn new(init: bool, bus_off: bool) -> Self {
+        match (bus_off, init) {
+            (false, _) => Self::OnBus,
+            (true, true) => Self::Stopped,
+            (true, false) => Self::Recovering,
+        }
+    }
+}
+
 impl<M: Transmit> FdCan<M> {
+    /// Whether the node is bus-off and whether its recovery runs. An application that waits before each recovery sees
+    /// here that the node went bus-off again. The Bus_Off interrupt comes with every change of PSR.BO.
+    ///
+    /// A node that goes bus-off during this call may read as [BusOffState::Recovering]. Its interrupt comes after, and
+    /// the next call tells [BusOffState::Stopped].
+    pub fn bus_off_state(&self) -> BusOffState {
+        // first, see `init_must_be_cleared` in power.rs
+        let init = self.can.cccr().read().init();
+        BusOffState::new(init, self.is_bus_off())
+    }
+
     /// Starts the bus-off recovery if the node is bus-off and recovery hasn't started yet.
     ///
     /// On bus-off the core sets CCCR.INIT. Clearing it (without a mode change, CCE stays clear) starts the
@@ -252,6 +285,15 @@ impl<M: Transmit> FdCan<M> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bus_off_state_tells_a_stopped_node_from_a_recovering_one() {
+        assert_eq!(BusOffState::new(false, false), BusOffState::OnBus);
+        assert_eq!(BusOffState::new(true, true), BusOffState::Stopped);
+        assert_eq!(BusOffState::new(false, true), BusOffState::Recovering);
+        // a node that waits to join the bus after its configuration is not bus-off
+        assert_eq!(BusOffState::new(true, false), BusOffState::OnBus);
+    }
 
     #[test]
     fn ecr_decoding() {
