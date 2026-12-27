@@ -591,8 +591,8 @@ dependencies = [
 
 [[package]]
 name = "exact_units"
-version = "0.2.0"
-source = "git+https://github.com/romixlab/exact_units#5ea4d711f1565762df8382b39dfdfd74ce9110e8"
+version = "0.3.0"
+source = "git+https://github.com/romixlab/exact_units#919b2043bbc19311be92c978ebe823987fd3cd44"
 
 [[package]]
 name = "find-msvc-tools"
