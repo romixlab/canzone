@@ -6,6 +6,8 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-27
+
 ### Added
 
 - `FdCan::tx_pending_count` returns the frames requested and not finished yet, right after a cancellation too. (X3)
