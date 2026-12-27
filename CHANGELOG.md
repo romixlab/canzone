@@ -8,7 +8,7 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 ### Changed
 
-- Takes exact_units 0.3.0; a program that names exact_units itself needs the same version.
+- **Breaking:** the units in the public API come from exact_units 0.3.0; a program that names exact_units needs it too.
 
 ## [0.5.2] - 2026-12-27
 
