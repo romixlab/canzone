@@ -6,6 +6,8 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-27
+
 ### Changed
 
 - **Breaking:** the units in the public API come from exact_units 0.3.0; a program that names exact_units needs it too.
