@@ -145,6 +145,42 @@ pub fn bus_off(can: Config) {
     defmt::assert!(can.is_bus_off(), "no recovery without clearing INIT");
 }
 
+/// Frames requested during bus-off go out after the recovery, unless `cancel_pending` drops them (E3, X3). Vectors
+/// masked.
+pub fn cancel_pending_in_bus_off(can: Config) {
+    let mut can = start(can, |_| {});
+    for cancel in [false, true] {
+        let failing = go_bus_off(&mut can);
+        defmt::assert_eq!(can.abort_blocking(&failing), Ok(TxOutcome::NotSent));
+        let id = Id::Standard(defmt::unwrap!(StandardId::new(0x126)));
+        let frames: [TxRequest; 2] = core::array::from_fn(|i| {
+            defmt::unwrap!(can.transmit(TxFrameHeader::classic(id), &[i as u8; 8]))
+        });
+        defmt::assert_eq!(can.tx_pending_count(), 2);
+        if cancel {
+            defmt::assert_eq!(can.cancel_pending(), 2);
+        }
+        defmt::assert!(can.is_bus_off());
+        defmt::unwrap!(can.recover_from_bus_off());
+        defmt::assert!(
+            poll_until(BUS_OFF_TIMEOUT, || !can.is_bus_off()
+                && can.tx_pending_count() == 0),
+            "cancel {}: {} still pending",
+            cancel,
+            can.tx_pending_count()
+        );
+        block_for(Duration::from_millis(2));
+        let expected = if cancel {
+            TxOutcome::NotSent
+        } else {
+            TxOutcome::Sent
+        };
+        for frame in &frames {
+            defmt::assert_eq!(frame.outcome(), Ok(Some(expected)), "cancel {}", cancel);
+        }
+    }
+}
+
 /// The recovery: started by `recover_from_bus_off`, done after 129 × 11 recessive bits (E3). Vectors masked.
 pub fn recovery_resets_counters(can: Config) {
     let mut can = start(can, |_| {});

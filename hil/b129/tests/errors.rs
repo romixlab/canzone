@@ -70,6 +70,11 @@ mod tests {
     }
 
     #[test]
+    fn cancel_pending_in_bus_off(mut board: Board) {
+        checks::cancel_pending_in_bus_off(config(&mut board));
+    }
+
+    #[test]
     fn bus_off_recovery_resets_counters(mut board: Board) {
         checks::recovery_resets_counters(config(&mut board));
     }

@@ -6,6 +6,14 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 ## [Unreleased]
 
+### Added
+
+- `FdCan::tx_pending_count` returns the frames requested and not finished yet, right after a cancellation too. (X3)
+
+### Fixed
+
+- `cancel_pending` also cancels requests that the controller has not taken up yet (TXBAR). (X3)
+
 ## [0.5.1] - 2026-12-25
 
 ### Added

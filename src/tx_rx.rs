@@ -130,9 +130,7 @@ impl<M: Transmit> FdCan<M> {
         let elements = (0..32u32)
             .filter(|idx| layout.tx_fifo_element_addr(*idx as u8).is_some())
             .fold(0u32, |mask, idx| mask | 1 << idx);
-        // TXBAR first: a request moves from there to TXBRP.
-        let requested = self.can.txbar().read().0 | self.can.txbrp().read().0;
-        requested & elements != 0
+        self.requested() & elements != 0
     }
 
     /// The lite cores have no dedicated buffers in FIFO mode.
@@ -256,17 +254,32 @@ impl<M: Transmit> FdCan<M> {
         free
     }
 
-    /// Requests cancellation of every pending transmission (TXBCR = TXBRP) without waiting, and returns how many
-    /// were pending. A frame already on the bus still completes (TXBTO) or fails (TXBCF). Each [TxRequest] tells its
-    /// outcome; see [FdCan::abort_blocking] to cancel one frame and wait.
+    /// Frames requested and not finished yet, in the FIFO and in dedicated buffers, with the one on the bus.
+    ///
+    /// [FdCan::tx_fifo_free_level] can't tell it after a cancellation: cancelling an element that is not the next one
+    /// to send leaves the free level unchanged (RM0444, "Tx FIFO").
+    pub fn tx_pending_count(&self) -> u32 {
+        self.requested().count_ones()
+    }
+
+    /// Requests cancellation of every pending transmission without waiting, and returns how many were pending, those
+    /// requested a moment ago too. A frame already on the bus still completes (TXBTO) or fails (TXBCF). Each
+    /// [TxRequest] tells its outcome; see [FdCan::abort_blocking] to cancel one frame and wait.
     pub fn cancel_pending(&mut self) -> u32 {
-        let pending = self.can.txbrp().read().0;
-        if pending != 0 {
+        let requested = self.requested();
+        if requested != 0 {
             self.can
                 .txbcr()
-                .write_value(crate::pac::fdcan::regs::Txbcr(pending));
+                .write_value(crate::pac::fdcan::regs::Txbcr(requested));
         }
-        pending.count_ones()
+        requested.count_ones()
+    }
+
+    /// The TX buffers with a request, one bit each. A request stays in TXBAR until the controller has scanned it, then
+    /// it is in TXBRP: TXBAR is read first, so one that moves in between is seen.
+    fn requested(&self) -> u32 {
+        let added = self.can.txbar().read().0;
+        added | self.can.txbrp().read().0
     }
 }
 
@@ -372,7 +385,7 @@ impl<M: Receive> FdCan<M> {
 mod tests {
     use super::*;
     use crate::config::FdCanConfig;
-    use crate::pac::fdcan::regs::Txbrp;
+    use crate::pac::fdcan::regs::{Txbar, Txbrp};
     use crate::{ExtendedId, InternalLoopbackMode, StandardId};
 
     /// Only what is refused before the message RAM is touched: it does not exist on the host.
@@ -420,6 +433,28 @@ mod tests {
             Err(Error::TxBufferIndexOutOfRange)
         );
         assert_eq!(registers.txbar().read().0, 0);
+    }
+
+    #[test]
+    fn a_request_not_scanned_yet_is_pending_and_cancelled() {
+        let mut block = [0u32; 0x400 / 4];
+        // SAFETY: the block covers every FDCAN register and outlives `can`.
+        let registers = unsafe { Fdcan::from_ptr(block.as_mut_ptr().cast()) };
+        let mut can = FdCan::<InternalLoopbackMode> {
+            can: registers,
+            instance: FdCanInstance::FdCan1,
+            config: FdCanConfig::default(),
+            _mode: core::marker::PhantomData,
+        };
+        assert_eq!(can.tx_pending_count(), 0);
+        assert_eq!(can.cancel_pending(), 0);
+        assert_eq!(registers.txbcr().read().0, 0);
+
+        registers.txbrp().write_value(Txbrp(0b001));
+        registers.txbar().write_value(Txbar(0b110));
+        assert_eq!(can.tx_pending_count(), 3);
+        assert_eq!(can.cancel_pending(), 3);
+        assert_eq!(registers.txbcr().read().0, 0b111);
     }
 
     #[test]
