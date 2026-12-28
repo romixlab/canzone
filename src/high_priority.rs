@@ -179,7 +179,7 @@ mod tests {
         let can = FdCan::<InternalLoopbackMode> {
             // SAFETY: the block covers every FDCAN register and outlives `can`.
             can: unsafe { Fdcan::from_ptr(block.as_mut_ptr().cast()) },
-            instance: FdCanInstance::FdCan3,
+            instance: FdCanInstance::FdCan2,
             config: FdCanConfig::default(),
             _mode: core::marker::PhantomData,
         };
