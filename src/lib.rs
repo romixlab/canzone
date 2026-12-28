@@ -88,3 +88,8 @@ pub use tx_rx::{RxFrameHeader, TxFrameHeader};
 // we must wait two peripheral clock cycles before the clock is active
 // http://efton.sk/STM32/gotcha/g183.html
 const CLOCK_DOMAIN_SYNCHRONIZATION_DELAY: u32 = 100;
+
+/// Compiles the examples of the README.
+#[cfg(all(doctest, feature = "h7"))]
+#[doc = include_str!("../README.md")]
+struct Readme;
