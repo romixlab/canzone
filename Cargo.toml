@@ -2,6 +2,9 @@
 name = "canzone"
 version = "0.6.5"
 edition = "2024"
+description = "Driver for the Bosch M_CAN / ST FDCAN controller, blocking and async"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/romixlab/canzone"
 
 [dependencies]
 static_cell = "2.1"

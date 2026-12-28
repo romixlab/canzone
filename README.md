@@ -148,3 +148,8 @@ The configuration code started from [fdcan](https://github.com/stm32-rs/fdcan) a
 [embassy](https://github.com/embassy-rs/embassy/tree/main/embassy-stm32/src/can/fd), with ideas from the
 [fork by hansihe](https://github.com/hansihe/embassy/tree/fdcan-rewrite/embassy-stm32/src/can/fd). The registers are
 generated from [stm32-data](https://github.com/embassy-rs/stm32-data). canzone needs neither a PAC nor a HAL.
+
+## Licence
+
+[MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your choice. [NOTICE.md](NOTICE.md) names the projects whose code
+is in canzone.

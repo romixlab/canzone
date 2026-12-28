@@ -6,6 +6,10 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 ## [Unreleased]
 
+### Added
+
+- The crate is licensed under MIT or Apache-2.0, at the user's choice.
+
 ## [0.6.5] - 2026-12-28
 
 ### Changed
