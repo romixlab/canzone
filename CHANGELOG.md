@@ -6,6 +6,8 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-28
+
 ### Added
 
 - `FdCan::prepare_transmit` writes a frame into the TX FIFO, and `start_transmit` sends it later with one register write. (X2a)
