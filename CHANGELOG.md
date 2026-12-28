@@ -6,6 +6,10 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 ## [Unreleased]
 
+### Changed
+
+- The first look at a frame that has ended takes at most 16 register reads, not 256. (X2a)
+
 ## [0.6.4] - 2026-12-28
 
 ### Added

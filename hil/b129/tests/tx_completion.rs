@@ -60,6 +60,13 @@ mod tests {
     }
 
     #[test]
+    fn old_bits_go(mut board: Board) {
+        let registers = embassy_stm32::pac::FDCAN1;
+        let look = || (registers.txbrp().read().0, registers.txbto().read().0);
+        checks::old_bits_go(&mut loopback(&mut board), look);
+    }
+
+    #[test]
     fn prepared_frame_is_taken(mut board: Board) {
         checks::prepared_frame_is_taken(&mut loopback(&mut board));
     }

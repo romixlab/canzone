@@ -716,6 +716,7 @@ name = "hil-tx-completion"
 version = "0.1.0"
 dependencies = [
  "canzone",
+ "critical-section",
  "defmt 1.1.1",
  "embassy-time",
  "hil-common",
