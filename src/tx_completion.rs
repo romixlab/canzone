@@ -215,6 +215,11 @@ impl Tracker {
     /// theirs is still open.
     #[cfg(feature = "asynchronous")]
     fn wake_finished(&self, buffers: u32) {
+        // Mostly nobody waits: no critical section on Armv6-M then, and no walk over 32 wakers on the H7. A task that
+        // registers later checks the outcome after that.
+        if self.waiting.load(Ordering::Acquire) & buffers == 0 {
+            return;
+        }
         let waiting = self.waiting.fetch_and(!buffers, Ordering::AcqRel) & buffers;
         for (idx, waker) in self.finished.iter().enumerate() {
             if waiting & 1 << idx != 0 {
@@ -319,6 +324,10 @@ fn refresh(can: Fdcan, buffer: TxBufferIdx) -> Result<Slot, Error> {
             return Ok(old);
         }
         let new = old.with_state(settle(old.state(), || Seen::read(can, buffer.idx())));
+        // Nothing to store, so no critical section on Armv6-M.
+        if new == old && slot.load(Ordering::Acquire) == current {
+            return Ok(old);
+        }
         // Fails if an interrupt handler was faster, maybe with a newer request: then the reads may be about that one.
         match slot.compare_exchange(current, new.0, Ordering::AcqRel, Ordering::Acquire) {
             Ok(_) => return Ok(new),
