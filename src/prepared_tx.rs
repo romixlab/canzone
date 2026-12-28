@@ -13,17 +13,37 @@ use crate::message_ram_layout::TxBufferIdx;
 use crate::tx_completion::{self, TxRequest};
 use crate::tx_rx::fill_data;
 use crate::{Error, FdCan, FdCanInstance, TxFrameHeader};
-use portable_atomic::{AtomicU32, Ordering};
+use portable_atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// Counts what each instance wrote into its TX FIFO, and what erased it. A prepared frame is in its element while the
 /// count stays the same.
 static FIFO_WRITES: [AtomicU32; FdCanInstance::COUNT] =
     [const { AtomicU32::new(0) }; FdCanInstance::COUNT];
 
-/// Forgets the prepared frame of `instance`, if there is one, and returns the count that the next one has.
+/// Whether the next element of each instance's TX FIFO holds a frame that a DMA may request at any time.
+static FIFO_RESERVED: [AtomicBool; FdCanInstance::COUNT] =
+    [const { AtomicBool::new(false) }; FdCanInstance::COUNT];
+
+/// Keeps other frames out of the TX FIFO of `instance`.
+pub(crate) fn reserve_fifo(instance: FdCanInstance) {
+    FIFO_RESERVED[instance as usize].store(true, Ordering::Relaxed);
+}
+
+/// Lets frames into the TX FIFO of `instance` again.
+pub(crate) fn release_fifo(instance: FdCanInstance) {
+    FIFO_RESERVED[instance as usize].store(false, Ordering::Relaxed);
+}
+
+/// Whether the TX FIFO of `instance` takes no frame because of an armed one.
+pub(crate) fn fifo_is_reserved(instance: FdCanInstance) -> bool {
+    FIFO_RESERVED[instance as usize].load(Ordering::Relaxed)
+}
+
+/// Forgets the prepared or armed frame of `instance`, if there is one, and returns the count that the next one has.
 ///
 /// Call it only with the `FdCan` borrowed mutably: two calls for one instance must not overlap.
 pub(crate) fn forget(instance: FdCanInstance) -> u32 {
+    release_fifo(instance);
     let writes = &FIFO_WRITES[instance as usize];
     let count = writes.load(Ordering::Relaxed).wrapping_add(1);
     writes.store(count, Ordering::Relaxed);
@@ -43,15 +63,20 @@ pub struct PreparedTx {
 
 impl PreparedTx {
     /// The frame that was just written into `buffer`.
-    fn written(buffer: TxBufferIdx) -> Self {
+    pub(crate) fn written(buffer: TxBufferIdx) -> Self {
         PreparedTx {
             buffer,
             count: forget(buffer.instance),
         }
     }
 
+    /// The element the frame was written into.
+    pub(crate) const fn buffer(&self) -> TxBufferIdx {
+        self.buffer
+    }
+
     /// The element of the frame, [Error::PreparedTxTaken] if it holds another one by now.
-    fn check(&self, instance: FdCanInstance) -> Result<TxBufferIdx, Error> {
+    pub(crate) fn check(&self, instance: FdCanInstance) -> Result<TxBufferIdx, Error> {
         if self.buffer.instance != instance {
             return Err(Error::WrongInstance);
         }

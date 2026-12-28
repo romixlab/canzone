@@ -4,7 +4,47 @@
 #![no_main]
 
 use canzone::InterruptLine;
+use core::sync::atomic::{AtomicU32, Ordering};
 use embassy_stm32::interrupt;
+use embassy_stm32::pac::{DMA1, DMAMUX1, TIM3};
+
+/// TIM3's first compare event starts a DMA that writes one word into FDCAN1's TXBAR.
+struct Tim3Dma;
+
+/// What the DMA writes.
+static REQUESTS: AtomicU32 = AtomicU32::new(0);
+
+impl hil_timestamps::TimedStart for Tim3Dma {
+    fn arm(&mut self, at: u16, frame: &canzone::ArmedTx) {
+        self.disarm();
+        REQUESTS.store(frame.request_bits(), Ordering::SeqCst);
+        TIM3.ccr(0).write(|w| w.set_ccr(at));
+        // RM0444 table "DMAMUX: assignment of multiplexer inputs to resources": 32 is TIM3_CH1
+        DMAMUX1.ccr(0).write(|w| w.set_dmareq_id(32));
+        DMA1.ch(0)
+            .par()
+            .write_value(frame.request_register() as u32);
+        DMA1.ch(0).mar().write_value(REQUESTS.as_ptr() as u32);
+        DMA1.ch(0).ndtr().write(|w| w.set_ndt(1));
+        // one word from memory, highest priority: PL = 3, MSIZE = PSIZE = 32 bit, DIR, EN
+        DMA1.ch(0)
+            .cr()
+            .write(|w| w.0 = 0x3000 | 0x0800 | 0x0200 | 0x10 | 1);
+        TIM3.sr().write(|w| {
+            // zeros clear, ones leave a flag as it is
+            w.0 = !0;
+            w.set_ccif(0, false);
+        });
+        TIM3.dier().modify(|w| w.set_ccde(0, true));
+    }
+
+    fn disarm(&mut self) -> bool {
+        TIM3.dier().modify(|w| w.set_ccde(0, false));
+        DMA1.ch(0).cr().write(|w| w.0 = 0);
+        DMA1.ifcr().write(|w| w.0 = 0xF);
+        DMA1.ch(0).ndtr().read().ndt() == 0
+    }
+}
 
 #[interrupt]
 fn TIM16_FDCAN_IT0() {
@@ -81,6 +121,18 @@ mod tests {
             &mut board,
             TimestampSource::FromTIM3,
         ));
+    }
+
+    #[test]
+    fn dma_starts_frames(mut board: Board) {
+        let mut can = loopback(&mut board, TimestampSource::FromTIM3);
+        checks::dma_starts_frames(&mut can, &mut super::Tim3Dma);
+    }
+
+    #[test]
+    fn dma_start_called_off(mut board: Board) {
+        let mut can = loopback(&mut board, TimestampSource::FromTIM3);
+        checks::dma_start_called_off(&mut can, &mut super::Tim3Dma);
     }
 
     #[test]

@@ -6,6 +6,10 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 ## [Unreleased]
 
+### Added
+
+- `arm_transmit` reserves a prepared frame for a DMA that requests it at a planned time, without the CPU (X2b).
+
 ## [0.6.6] - 2026-12-28
 
 ### Added

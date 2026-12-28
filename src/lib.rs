@@ -13,6 +13,7 @@ compile_error!(
 #[cfg(feature = "l5")]
 compile_error!("canzone does not support STM32L5 yet (FEATURES.md P4): use `h7`, `g0` or `g4`");
 
+pub mod armed_tx;
 pub mod bit_timing;
 pub mod config;
 #[cfg(feature = "h7")]
@@ -46,6 +47,7 @@ pub mod tx_event;
 pub mod tx_queue_time;
 pub mod tx_rx;
 
+pub use armed_tx::ArmedTx;
 #[cfg(all(feature = "asynchronous", feature = "h7"))]
 pub use asynchronous::RxBufferReceiver;
 #[cfg(feature = "asynchronous")]
