@@ -524,11 +524,12 @@ impl TxBufferElement {
         let len = usize::from(dlc_to_len(t1.dlc(), t1.fdf()));
         if !remote {
             let data = data.get_mut(..len).ok_or(Error::BufferTooSmall)?;
-            for (bytes, word) in data.chunks_mut(4).zip(self.data.iter()) {
-                // SAFETY: `word` is a reference, so it is valid and aligned.
-                let word = unsafe { core::ptr::from_ref(word).read_volatile() }.to_le_bytes();
-                bytes.copy_from_slice(&word[..bytes.len()]);
-            }
+            // The frame was written into this element, so it has a word for all of them.
+            let words = &self.data[..len.div_ceil(4)];
+            crate::tx_rx::read_data(data, |i| {
+                // SAFETY: a reference, so it is valid and aligned.
+                unsafe { core::ptr::from_ref(&words[i]).read_volatile() }
+            });
         }
         let stores_event = matches!(t1.efc(), EventFIFOControl::StoreTxEvents);
         let header = TxFrameHeader {
@@ -665,10 +666,10 @@ unsafe fn read_rx_element(
     if buf.len() < stored as usize {
         return Err(Error::BufferTooSmall);
     }
-    for (i, chunk) in buf[..stored as usize].chunks_mut(4).enumerate() {
-        let word = unsafe { element.add(2 + i).read_volatile() }.to_le_bytes();
-        chunk.copy_from_slice(&word[..chunk.len()]);
-    }
+    crate::tx_rx::read_data(&mut buf[..stored as usize], |i| {
+        // SAFETY: `i` is below `stored.div_ceil(4)`, and `stored` is at most `max_data`.
+        unsafe { element.add(2 + i).read_volatile() }
+    });
     Ok((r0, r1, stored, stored < len))
 }
 

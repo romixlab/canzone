@@ -103,10 +103,37 @@ pub(crate) fn fill_data(words: &mut [u32], header: &TxFrameHeader, data: &[u8]) 
     if header.remote {
         return;
     }
-    for (d, chunk) in words.iter_mut().zip(data.chunks(4)) {
-        let mut word = [0u8; 4];
-        word[..chunk.len()].copy_from_slice(chunk);
-        *d = u32::from_le_bytes(word);
+    // Whole words first: a copy of a length that is known only at run time is a call for each word.
+    let (whole, rest) = data.as_chunks::<4>();
+    let mut words = words.iter_mut();
+    // In this order: the end of `whole` must not take a word.
+    for (bytes, word) in whole.iter().zip(words.by_ref()) {
+        write_word(word, *bytes);
+    }
+    if let (false, Some(word)) = (rest.is_empty(), words.next()) {
+        let mut bytes = [0; 4];
+        bytes[..rest.len()].copy_from_slice(rest);
+        write_word(word, bytes);
+    }
+}
+
+/// Writes a word of the message RAM. Volatile, so that the compiler makes no `memcpy` of a loop: that one writes single
+/// bytes when the source isn't aligned, and the message RAM takes whole words only.
+fn write_word(word: &mut u32, bytes: [u8; 4]) {
+    // SAFETY: a reference, so it is valid and aligned.
+    unsafe { core::ptr::from_mut(word).write_volatile(u32::from_le_bytes(bytes)) }
+}
+
+/// Copies the data words of an element into `data`, the last one in part. `word` reads the word of an index.
+pub(crate) fn read_data(data: &mut [u8], word: impl Fn(usize) -> u32) {
+    let (whole, rest) = data.as_chunks_mut::<4>();
+    let len = whole.len();
+    for (i, bytes) in whole.iter_mut().enumerate() {
+        *bytes = word(i).to_le_bytes();
+    }
+    if !rest.is_empty() {
+        let last = word(len).to_le_bytes();
+        rest.copy_from_slice(&last[..rest.len()]);
     }
 }
 
@@ -580,6 +607,28 @@ mod tests {
         assert!(matches!(h.frame_format, FrameFormat::FD));
         assert_eq!(h.len, 64);
         assert_eq!(h.filter_index, None);
+    }
+
+    #[test]
+    fn every_length_copies_there_and_back() {
+        let header = TxFrameHeader::fd_brs(crate::Id::Standard(StandardId::ZERO));
+        let sent: [u8; 64] = core::array::from_fn(|i| i as u8 ^ 0xA5);
+        for len in 0..=64usize {
+            let mut words = [u32::MAX; 16];
+            fill_data(&mut words, &header, &sent[..len]);
+            assert!(
+                words[len.div_ceil(4)..]
+                    .iter()
+                    .all(|word| *word == u32::MAX)
+            );
+            if let (Some(last), 1..) = (len.checked_sub(1), len % 4) {
+                assert_eq!(words[last / 4] >> (8 * (len % 4)), 0, "padded with zeros");
+            }
+            let mut read = [0xEE; 64];
+            read_data(&mut read[..len], |i| words[i]);
+            assert_eq!(read[..len], sent[..len]);
+            assert!(read[len..].iter().all(|byte| *byte == 0xEE));
+        }
     }
 
     #[test]

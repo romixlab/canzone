@@ -14,6 +14,11 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 - `FdCan::read_tx_frame` takes a slice, and fails with `BufferTooSmall` if the frame's data doesn't fit. (X3)
 - Asking for the outcome of a pending request reads one register instead of five. (X4)
+- Frames are copied a word at a time, which takes a fraction of the cycles on a Cortex-M0+. (X2, Y1)
+
+### Fixed
+
+- In bus-off, `transmit` no longer checks 256 times whether the stopped controller took the request. (X2)
 
 ## [0.6.2] - 2026-12-28
 

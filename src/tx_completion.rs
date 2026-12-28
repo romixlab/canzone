@@ -383,12 +383,14 @@ pub(crate) fn request(can: Fdcan, buffer: TxBufferIdx) -> Result<TxRequest, Erro
     #[cfg(feature = "asynchronous")]
     tracker(buffer.instance).wake_finished(mask);
     crate::stats::after_tx_request(buffer.instance, mask);
-    // Until the request shows in TXBRP, the bits of the one before it are in the way.
+    // Until the request shows in TXBRP, the bits of the one before it are in the way. A stopped core takes none.
     for _ in 0..SETTLE_READS {
-        if refresh(can, buffer)?.state() != State::Requested {
+        let is_taken = can.txbrp().read().0 & mask != 0 || can.txbar().read().0 & mask == 0;
+        if is_taken || can.cccr().read().init() {
             break;
         }
     }
+    refresh(can, buffer)?;
     Ok(TxRequest {
         buffer,
         generation: next.generation(),
