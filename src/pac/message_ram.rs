@@ -4,7 +4,7 @@ use exact_units::codec::{CanFdDlc, Codec};
 
 macro_rules! enum_bit {
     ($name:ident, $zero_name:ident, $one_name:ident) => {
-        #[derive(Copy, Clone, Debug)]
+        #[derive(Copy, Clone, Debug, PartialEq, Eq)]
         #[cfg_attr(feature = "defmt", derive(defmt::Format))]
         pub enum $name {
             /// 0 =
