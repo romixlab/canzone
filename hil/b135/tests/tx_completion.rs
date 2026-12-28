@@ -61,6 +61,11 @@ mod tests {
     }
 
     #[test]
+    fn cancel_all_and_read_back(mut board: Board) {
+        checks::cancel_all_and_read_back(&mut loopback(&mut board));
+    }
+
+    #[test]
     fn prepared_frame(mut board: Board) {
         checks::prepared_frame(&mut loopback(&mut board));
     }

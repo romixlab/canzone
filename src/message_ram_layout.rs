@@ -517,13 +517,14 @@ impl TxBufferElement {
 
     /// The frame that [Self::fill] and the data words hold: the header, and the data length that a transmit call takes.
     /// A remote frame leaves `data` alone.
-    pub(crate) fn read(&self, data: &mut [u8; 64]) -> (TxFrameHeader, usize) {
+    pub(crate) fn read(&self, data: &mut [u8]) -> Result<(TxFrameHeader, usize), Error> {
         let t0 = self.t0.read();
         let t1 = self.t1.read();
         let remote = matches!(t0.rtr(), Rtr::TransmitRemoteFrame);
         let len = usize::from(dlc_to_len(t1.dlc(), t1.fdf()));
         if !remote {
-            for (bytes, word) in data[..len].chunks_mut(4).zip(self.data.iter()) {
+            let data = data.get_mut(..len).ok_or(Error::BufferTooSmall)?;
+            for (bytes, word) in data.chunks_mut(4).zip(self.data.iter()) {
                 // SAFETY: `word` is a reference, so it is valid and aligned.
                 let word = unsafe { core::ptr::from_ref(word).read_volatile() }.to_le_bytes();
                 bytes.copy_from_slice(&word[..bytes.len()]);
@@ -538,7 +539,7 @@ impl TxBufferElement {
             remote,
             marker: stores_event.then(|| t1.message_marker_low()),
         };
-        (header, len)
+        Ok((header, len))
     }
 }
 
@@ -818,7 +819,7 @@ mod element_tests {
             element.fill(&header, header.dlc(len, 64).unwrap());
 
             let mut data = [0xEE; 64];
-            let (read, read_len) = element.read(&mut data);
+            let (read, read_len) = element.read(&mut data).expect("`data` is long enough");
             assert_eq!(read_len, len);
             assert_eq!(read.id, header.id);
             assert_eq!(read.frame_format, header.frame_format);
@@ -827,6 +828,10 @@ mod element_tests {
             assert_eq!(read.remote, header.remote);
             assert_eq!(read.marker, header.marker);
             let copied = if header.remote { 0 } else { len };
+            if let Some(short) = copied.checked_sub(1) {
+                let refused = element.read(&mut data[..short]);
+                assert_eq!(refused.err(), Some(Error::BufferTooSmall));
+            }
             assert_eq!(data[..copied], sent[..copied]);
             assert!(data[copied..].iter().all(|byte| *byte == 0xEE));
         }

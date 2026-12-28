@@ -252,11 +252,17 @@ struct Seen {
 }
 
 impl Seen {
-    /// TXBRP is read first: if it is clear, the bits read after it are those of the finished request.
+    /// TXBRP is read first: if it is clear, the bits read after it are those of the finished request. If it is set, the
+    /// others tell nothing and are not read.
     fn read(can: Fdcan, idx: usize) -> Self {
-        let pending = can.txbrp().read().trp(idx);
+        if can.txbrp().read().trp(idx) {
+            return Self {
+                pending: true,
+                ..Self::default()
+            };
+        }
         Self {
-            pending,
+            pending: false,
             cancelled: can.txbcf().read().cf(idx),
             transmitted: can.txbto().read().to(idx),
             waiting: can.txbar().read().ar(idx) || can.cccr().read().init(),
@@ -566,11 +572,11 @@ impl<M: Transmit> FdCan<M> {
     ///
     /// It works while the frame is pending and after it ended, until the buffer is requested again:
     /// [Error::TxRequestExpired] then. A new layout and `rewrite_message_ram` erase the frame, and this can't tell: read
-    /// it before.
+    /// it before. [Error::BufferTooSmall] if `data` is shorter than the frame's data.
     pub fn read_tx_frame(
         &self,
         request: &TxRequest,
-        data: &mut [u8; 64],
+        data: &mut [u8],
     ) -> Result<(TxFrameHeader, usize), Error> {
         let buffer = request.buffer;
         if buffer.instance != self.instance {
@@ -582,9 +588,9 @@ impl<M: Transmit> FdCan<M> {
         let ram = self.message_ram();
         #[cfg(feature = "h7")]
         if self.config.layout.tx_buffer_addr(buffer.idx).is_some() {
-            return Ok(ram.tx_buffer(buffer)?.read(data));
+            return ram.tx_buffer(buffer)?.read(data);
         }
-        Ok(ram.tx_fifo_element(buffer.idx)?.read(data))
+        ram.tx_fifo_element(buffer.idx)?.read(data)
     }
 
     /// Cancels `request` and waits until it has ended.

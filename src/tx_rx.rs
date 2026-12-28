@@ -135,9 +135,10 @@ impl<M: Transmit> FdCan<M> {
     #[cfg(feature = "h7")]
     fn tx_fifo_elements(&self) -> u32 {
         let layout = &self.config.layout;
-        (0..32u32)
-            .filter(|idx| layout.tx_fifo_element_addr(*idx as u8).is_some())
-            .fold(0u32, |mask, idx| mask | 1 << idx)
+        // bits 0 to `n` - 1, of at most 32
+        let below = |n: u8| 1u32.checked_shl(n.into()).unwrap_or(0).wrapping_sub(1);
+        let first = layout.tx_buffers_len;
+        below(first + layout.tx_fifo_or_queue_len) & !below(first)
     }
 
     /// The elements of the TX FIFO, one bit each.
@@ -579,5 +580,30 @@ mod tests {
         assert!(matches!(h.frame_format, FrameFormat::FD));
         assert_eq!(h.len, 64);
         assert_eq!(h.filter_index, None);
+    }
+
+    #[test]
+    fn the_fifo_has_the_elements_behind_the_buffers() {
+        let mut block = [0u32; 0x400 / 4];
+        // SAFETY: the block covers every FDCAN register and outlives `can`.
+        let registers = unsafe { Fdcan::from_ptr(block.as_mut_ptr().cast()) };
+        let mut can: FdCan<InternalLoopbackMode> = FdCan {
+            can: registers,
+            instance: crate::FdCanInstance::FdCan1,
+            config: FdCanConfig::default(),
+            _mode: core::marker::PhantomData,
+        };
+        for (buffers, fifo, elements) in [
+            (0, 0, 0),
+            (32, 0, 0),
+            (0, 3, 0b111),
+            (2, 3, 0b11100),
+            (0, 32, u32::MAX),
+            (31, 1, 1 << 31),
+        ] {
+            can.config.layout.tx_buffers_len = buffers;
+            can.config.layout.tx_fifo_or_queue_len = fifo;
+            assert_eq!(can.tx_fifo_elements(), elements, "{buffers} and {fifo}");
+        }
     }
 }

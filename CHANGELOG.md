@@ -10,6 +10,11 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 - `FdCan::prepare_transmit` writes a frame into the TX FIFO, and `start_transmit` sends it later with one register write. (X2a)
 
+### Changed
+
+- `FdCan::read_tx_frame` takes a slice, and fails with `BufferTooSmall` if the frame's data doesn't fit. (X3)
+- Asking for the outcome of a pending request reads one register instead of five. (X4)
+
 ## [0.6.2] - 2026-12-28
 
 ### Added

@@ -133,6 +133,34 @@ pub fn prepared_frame_is_taken(can: &mut Can) {
     defmt::assert!(try_receive(can).is_none(), "a frame too many");
 }
 
+/// One call cancels every frame that waits, and each frame reads back as it was queued (X3).
+pub fn cancel_all_and_read_back(can: &mut Can) {
+    let (requests, len) = fill(can);
+    defmt::unwrap!(can.cancel_all(requests.iter().flatten()));
+    for (number, request) in (0u8..).zip(requests.iter().flatten()) {
+        let is_last = usize::from(number) == len - 1;
+        match wait_outcome(request) {
+            TxOutcome::NotSent => {}
+            // The first ones may be out before the FIFO is full. The last one needs longer than the calls above.
+            TxOutcome::Sent | TxOutcome::SentDespiteCancellation if !is_last => {
+                defmt::assert_eq!(receive(can), number);
+            }
+            outcome => defmt::panic!("frame {}: {}", number, outcome),
+        }
+        let mut data = [0; 8];
+        let (header, read) = defmt::unwrap!(can.read_tx_frame(request, &mut data));
+        defmt::assert!(header.id == self::header().id && read == 8);
+        defmt::assert_eq!(data, [number; 8]);
+        defmt::assert_eq!(
+            can.read_tx_frame(request, &mut data[..7]).err(),
+            Some(Error::BufferTooSmall)
+        );
+    }
+    block_for(Duration::from_millis(1));
+    defmt::assert!(try_receive(can).is_none(), "a cancelled frame was sent");
+    defmt::assert!(can.tx_fifo_is_empty());
+}
+
 /// A frame on the bus is sent although it is cancelled (X3).
 pub fn cancelled_too_late(can: &mut Can) {
     let request = defmt::unwrap!(can.transmit(header(), &[1; 8]));
