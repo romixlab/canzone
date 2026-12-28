@@ -9,6 +9,9 @@ All notable changes to this crate are recorded here, newest first. The format fo
 ### Added
 
 - The message RAM watchdog is on by default (`FdCanConfig::ram_watchdog`), and `CanEvent::RamWatchdog` counts its alarms. (R7)
+- `FdCan::cancel_all` cancels several requests with one register write, and leaves the other ones alone. (X3)
+- `FdCan::read_tx_frame` reads the frame of a request back from the message RAM, to queue it again later. (X3)
+- `FdCan::tx_fifo_is_empty` tells whether the whole TX FIFO is free, also beside dedicated buffers. (X2)
 
 ## [0.6.0] - 2026-12-27
 

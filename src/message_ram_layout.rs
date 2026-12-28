@@ -1,6 +1,7 @@
 use crate::pac::common::{RW, Reg};
 use crate::pac::message_ram::{
-    EventFIFOControl, Rtr, TimeStampCaptureEnable, TxBufferElementT0, TxBufferElementT1,
+    BitRateSwitch, EventFIFOControl, Rtr, TimeStampCaptureEnable, TxBufferElementT0,
+    TxBufferElementT1,
 };
 use crate::pac::message_ram::{RxElementR0, RxElementR1, dlc_to_len};
 use crate::tx_rx::{Dlc, TxFrameHeader};
@@ -513,6 +514,32 @@ impl TxBufferElement {
             w.set_message_marker_high(0);
         });
     }
+
+    /// The frame that [Self::fill] and the data words hold: the header, and the data length that a transmit call takes.
+    /// A remote frame leaves `data` alone.
+    pub(crate) fn read(&self, data: &mut [u8; 64]) -> (TxFrameHeader, usize) {
+        let t0 = self.t0.read();
+        let t1 = self.t1.read();
+        let remote = matches!(t0.rtr(), Rtr::TransmitRemoteFrame);
+        let len = usize::from(dlc_to_len(t1.dlc(), t1.fdf()));
+        if !remote {
+            for (bytes, word) in data[..len].chunks_mut(4).zip(self.data.iter()) {
+                // SAFETY: `word` is a reference, so it is valid and aligned.
+                let word = unsafe { core::ptr::from_ref(word).read_volatile() }.to_le_bytes();
+                bytes.copy_from_slice(&word[..bytes.len()]);
+            }
+        }
+        let stores_event = matches!(t1.efc(), EventFIFOControl::StoreTxEvents);
+        let header = TxFrameHeader {
+            frame_format: t1.fdf(),
+            id: t0.frame_id(),
+            bit_rate_switching: matches!(t1.brs(), BitRateSwitch::Switch),
+            error_state: t0.esi(),
+            remote,
+            marker: stores_event.then(|| t1.message_marker_low()),
+        };
+        (header, len)
+    }
 }
 
 #[cfg(feature = "h7")]
@@ -688,7 +715,7 @@ impl MessageRam {
 
 impl<M> FdCan<M> {
     #[cfg(feature = "h7")]
-    pub(crate) fn message_ram(&mut self) -> MessageRam<'_> {
+    pub(crate) fn message_ram(&self) -> MessageRam<'_> {
         MessageRam {
             layout: &self.config.layout,
             instance: self.instance,
@@ -696,7 +723,7 @@ impl<M> FdCan<M> {
     }
 
     #[cfg(not(feature = "h7"))]
-    pub(crate) fn message_ram(&mut self) -> MessageRam {
+    pub(crate) fn message_ram(&self) -> MessageRam {
         MessageRam {
             instance: self.instance,
         }
@@ -734,6 +761,7 @@ mod tests {
 #[cfg(test)]
 mod element_tests {
     use super::*;
+    use crate::pac::message_ram::Esi;
     use crate::{Id, StandardId};
 
     /// T1 of an element filled for a frame with `marker` (EFC bit 23, marker bits 31:24).
@@ -752,6 +780,56 @@ mod element_tests {
         header.marker = marker;
         element.fill(&header, header.dlc(8, 8).unwrap());
         element.t1.read().into_bits()
+    }
+
+    /// A frame written into an element comes back the same, whatever its kind and length.
+    #[test]
+    fn a_written_frame_reads_back() {
+        let extended = Id::Extended(crate::ExtendedId::new(0x1ABC_DEF5).unwrap());
+        let standard = Id::Standard(StandardId::new(0x5A5).unwrap());
+        let mut marked = TxFrameHeader::fd_brs(extended);
+        marked.marker = Some(0xA7);
+        let mut passive = TxFrameHeader::fd_brs(standard);
+        passive.bit_rate_switching = false;
+        passive.error_state = Esi::EsiTransmittedRecessive;
+        let cases = [
+            (TxFrameHeader::classic(standard), 0),
+            (TxFrameHeader::classic(extended), 7),
+            (TxFrameHeader::remote(standard), 5),
+            (marked, 64),
+            (passive, 12),
+        ];
+        for (header, len) in cases {
+            let sent: [u8; 64] = core::array::from_fn(|i| i as u8 ^ 0x5A);
+            let mut words = [0u32; 18];
+            let (head, body) = words.split_at_mut(2);
+            crate::tx_rx::fill_data(body, &header, &sent[..len]);
+            // SAFETY: the element is used in this block only, and `words` outlives it.
+            let body = unsafe { core::slice::from_raw_parts_mut(body.as_mut_ptr(), body.len()) };
+            let t0 = head.as_mut_ptr();
+            // SAFETY: both header words lie in `words`.
+            let mut element = unsafe {
+                TxBufferElement {
+                    t0: Reg::from_ptr(t0.cast()),
+                    t1: Reg::from_ptr(t0.add(1).cast()),
+                    data: body,
+                }
+            };
+            element.fill(&header, header.dlc(len, 64).unwrap());
+
+            let mut data = [0xEE; 64];
+            let (read, read_len) = element.read(&mut data);
+            assert_eq!(read_len, len);
+            assert_eq!(read.id, header.id);
+            assert_eq!(read.frame_format, header.frame_format);
+            assert_eq!(read.bit_rate_switching, header.bit_rate_switching);
+            assert_eq!(read.error_state, header.error_state);
+            assert_eq!(read.remote, header.remote);
+            assert_eq!(read.marker, header.marker);
+            let copied = if header.remote { 0 } else { len };
+            assert_eq!(data[..copied], sent[..copied]);
+            assert!(data[copied..].iter().all(|byte| *byte == 0xEE));
+        }
     }
 
     #[test]

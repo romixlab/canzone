@@ -97,7 +97,7 @@ impl TxFrameHeader {
 
 /// Copies `data` into the data words of a TX element; the last word is padded with zeros. Remote frames send no
 /// data, nothing is copied.
-fn fill_data(words: &mut [u32], header: &TxFrameHeader, data: &[u8]) {
+pub(crate) fn fill_data(words: &mut [u32], header: &TxFrameHeader, data: &[u8]) {
     if header.remote {
         return;
     }
@@ -123,14 +123,25 @@ impl<M: Transmit> FdCan<M> {
     /// have only one FIFO element pending at any time.
     #[cfg(feature = "h7")]
     fn mixed_fifo_is_pending(&self) -> bool {
-        let layout = &self.config.layout;
-        if layout.tx_buffers_len == 0 {
+        if self.config.layout.tx_buffers_len == 0 {
             return false;
         }
-        let elements = (0..32u32)
+        self.requested() & self.tx_fifo_elements() != 0
+    }
+
+    /// The elements of the TX FIFO, one bit each.
+    #[cfg(feature = "h7")]
+    fn tx_fifo_elements(&self) -> u32 {
+        let layout = &self.config.layout;
+        (0..32u32)
             .filter(|idx| layout.tx_fifo_element_addr(*idx as u8).is_some())
-            .fold(0u32, |mask, idx| mask | 1 << idx);
-        self.requested() & elements != 0
+            .fold(0u32, |mask, idx| mask | 1 << idx)
+    }
+
+    /// The elements of the TX FIFO, one bit each.
+    #[cfg(not(feature = "h7"))]
+    fn tx_fifo_elements(&self) -> u32 {
+        crate::pac::variant::TX_BUFFERS_ALL
     }
 
     /// The lite cores have no dedicated buffers in FIFO mode.
@@ -252,6 +263,18 @@ impl<M: Transmit> FdCan<M> {
             };
         }
         free
+    }
+
+    /// Whether every element of the TX FIFO is free, also on a layout with dedicated buffers, where
+    /// [FdCan::tx_fifo_free_level] is at most 1. `true` without a FIFO.
+    ///
+    /// A cancelled element stays taken until those before it have left the FIFO (RM0444, "Tx FIFO"), so this can be
+    /// `false` with nothing pending. A frame requested a moment ago counts, though the free level doesn't show it yet.
+    pub fn tx_fifo_is_empty(&self) -> bool {
+        let elements = self.tx_fifo_elements();
+        // The requests first: one that ends in between has left the free level too.
+        self.requested() & elements == 0
+            && u32::from(self.can.txfqs().read().tffl()) == elements.count_ones()
     }
 
     /// Frames requested and not finished yet, in the FIFO and in dedicated buffers, with the one on the bus.

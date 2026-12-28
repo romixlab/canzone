@@ -23,11 +23,11 @@ use crate::pac::fdcan::Fdcan;
 use crate::pac::fdcan::regs::{Txbar, Txbcr};
 use crate::pac::variant::TX_BUFFERS_ALL;
 use crate::util::checked_wait;
-use crate::{Error, FdCan, FdCanInstance};
+use crate::{Error, FdCan, FdCanInstance, TxFrameHeader};
 use portable_atomic::{AtomicU32, Ordering};
 
 #[cfg(feature = "asynchronous")]
-use crate::{Interrupts, TxFrameHeader};
+use crate::Interrupts;
 #[cfg(feature = "asynchronous")]
 use core::{
     future::poll_fn,
@@ -467,6 +467,12 @@ impl TxRequest {
         self.outcome_in(self.buffer.instance.regs())
     }
 
+    /// Whether the buffer was not requested again since.
+    fn is_the_last(&self) -> Result<bool, Error> {
+        let slot = Slot(slot(self.buffer)?.load(Ordering::Acquire));
+        Ok(slot.generation() == self.generation)
+    }
+
     fn outcome_in(&self, can: Fdcan) -> Result<Option<TxOutcome>, Error> {
         refresh(can, self.buffer)?.outcome_of(self.generation)
     }
@@ -525,6 +531,58 @@ impl<M: Transmit> FdCan<M> {
             Ok(Some(_)) | Err(Error::TxRequestExpired) => Ok(()),
             Err(error) => Err(error),
         }
+    }
+
+    /// Asks the controller to cancel all of `requests` at once and does not wait, see [FdCan::cancel].
+    ///
+    /// Requests that have ended are left out. With one of another instance nothing is cancelled, and it returns
+    /// [Error::WrongInstance].
+    pub fn cancel_all<'a>(
+        &mut self,
+        requests: impl IntoIterator<Item = &'a TxRequest>,
+    ) -> Result<(), Error> {
+        let mut pending = 0;
+        for request in requests {
+            if request.buffer.instance != self.instance {
+                return Err(Error::WrongInstance);
+            }
+            match request.outcome_in(self.can) {
+                Ok(None) => pending |= 1 << request.buffer.idx(),
+                // Two later requests of this buffer mean that this one has ended.
+                Ok(Some(_)) | Err(Error::TxRequestExpired) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        if pending != 0 {
+            self.can.txbcr().write_value(Txbcr(pending));
+        }
+        Ok(())
+    }
+
+    /// Reads the frame of `request` back from the message RAM: its header, and the length to pass with `data` to a
+    /// transmit call. A remote frame has a length but no data.
+    ///
+    /// It works while the frame is pending and after it ended, until the buffer is requested again:
+    /// [Error::TxRequestExpired] then. A new layout and `rewrite_message_ram` erase the frame, and this can't tell: read
+    /// it before.
+    pub fn read_tx_frame(
+        &self,
+        request: &TxRequest,
+        data: &mut [u8; 64],
+    ) -> Result<(TxFrameHeader, usize), Error> {
+        let buffer = request.buffer;
+        if buffer.instance != self.instance {
+            return Err(Error::WrongInstance);
+        }
+        if !request.is_the_last()? {
+            return Err(Error::TxRequestExpired);
+        }
+        let ram = self.message_ram();
+        #[cfg(feature = "h7")]
+        if self.config.layout.tx_buffer_addr(buffer.idx).is_some() {
+            return Ok(ram.tx_buffer(buffer)?.read(data));
+        }
+        Ok(ram.tx_fifo_element(buffer.idx)?.read(data))
     }
 
     /// Cancels `request` and waits until it has ended.
@@ -902,6 +960,101 @@ mod tests {
         driver.instance = FdCanInstance::FdCan2;
         assert_eq!(driver.cancel(&second), Err(Error::WrongInstance));
         assert_eq!(can.txbcr().read().0, 0);
+    }
+
+    #[test]
+    fn cancel_all_writes_once_and_only_what_is_pending() {
+        let _alone = alone();
+        let mut block = [0; 0x400 / 4];
+        let can = registers(&mut block);
+        let instance = FdCanInstance::FdCan1;
+        let mut driver = driver(can, instance);
+        let requests = [0, 1, 2].map(|idx| {
+            let request = request(can, buffer(instance, idx)).expect("buffer is free");
+            core_takes(can);
+            request
+        });
+        core_ends(can, 1, true, false);
+        assert_eq!(driver.cancel_all(&requests), Ok(()));
+        assert_eq!(can.txbcr().read().0, 0b101);
+
+        can.txbcr().write_value(Txbcr(0));
+        assert_eq!(driver.cancel_all(&requests[1..2]), Ok(()));
+        assert_eq!(can.txbcr().read().0, 0, "an ended request was cancelled");
+
+        driver.instance = FdCanInstance::FdCan2;
+        assert_eq!(driver.cancel_all(&requests), Err(Error::WrongInstance));
+        assert_eq!(can.txbcr().read().0, 0);
+        core_ends(can, 0, false, true);
+        core_ends(can, 2, false, true);
+    }
+
+    /// The message RAM does not exist on the host: only the refusals are tested here.
+    #[test]
+    fn a_frame_is_not_read_after_its_buffer_was_requested_again() {
+        let _alone = alone();
+        let mut block = [0; 0x400 / 4];
+        let can = registers(&mut block);
+        let instance = FdCanInstance::FdCan1;
+        let mut driver = driver(can, instance);
+        let first = request(can, buffer(instance, 0)).expect("buffer is free");
+        core_takes(can);
+        assert_eq!(first.is_the_last(), Ok(true));
+        core_ends(can, 0, true, false);
+        assert_eq!(first.is_the_last(), Ok(true));
+        let second = request(can, buffer(instance, 0)).expect("first frame was sent");
+        core_takes(can);
+        core_ends(can, 0, true, false);
+        assert_eq!(second.is_the_last(), Ok(true));
+
+        let mut data = [0; 64];
+        let expired = driver.read_tx_frame(&first, &mut data);
+        assert_eq!(expired.err(), Some(Error::TxRequestExpired));
+        driver.instance = FdCanInstance::FdCan2;
+        let foreign = driver.read_tx_frame(&second, &mut data);
+        assert_eq!(foreign.err(), Some(Error::WrongInstance));
+    }
+
+    #[test]
+    fn the_fifo_is_empty_only_with_all_elements_free() {
+        let _alone = alone();
+        let mut block = [0; 0x400 / 4];
+        let can = registers(&mut block);
+        let instance = FdCanInstance::FdCan1;
+        #[cfg_attr(
+            not(feature = "h7"),
+            expect(unused_mut, reason = "the layout is fixed")
+        )]
+        let mut driver = driver(can, instance);
+        // On H7 one dedicated buffer, then the three elements of the FIFO.
+        #[cfg(feature = "h7")]
+        {
+            driver.config.layout.tx_buffers_len = 1;
+            driver.config.layout.tx_fifo_or_queue_len = 3;
+        }
+        let first = if cfg!(feature = "h7") { 1 } else { 0 };
+        can.txfqs().modify(|w| w.set_tffl(3));
+        assert!(driver.tx_fifo_is_empty());
+
+        // Just requested: the free level is still the old one.
+        request(can, buffer(instance, first)).expect("element is free");
+        assert!(!driver.tx_fifo_is_empty());
+        core_takes(can);
+        can.txfqs().modify(|w| w.set_tffl(2));
+        assert!(!driver.tx_fifo_is_empty());
+        // Cancelled, but still in the FIFO behind another one.
+        core_ends(can, first.into(), false, true);
+        assert!(!driver.tx_fifo_is_empty());
+        can.txfqs().modify(|w| w.set_tffl(3));
+        assert!(driver.tx_fifo_is_empty());
+
+        #[cfg(feature = "h7")]
+        {
+            request(can, buffer(instance, 0)).expect("buffer is free");
+            core_takes(can);
+            assert!(driver.tx_fifo_is_empty(), "a dedicated buffer counted");
+            core_ends(can, 0, true, false);
+        }
     }
 
     #[test]

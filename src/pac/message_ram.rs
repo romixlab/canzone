@@ -226,6 +226,12 @@ pub(crate) struct TxBufferElementT0 {
     pub id: u32,
 }
 
+impl TxBufferElementT0 {
+    pub(crate) fn frame_id(self) -> Id {
+        frame_id(self.xtd(), self.id())
+    }
+}
+
 enum_bit!(Esi, EsiDependsOnErrorPassive, EsiTransmittedRecessive);
 enum_bit!(Xtd, ElevenBits, TwentyNineBits);
 enum_bit!(Rtr, TransmitDataFrame, TransmitRemoteFrame);
@@ -307,16 +313,19 @@ pub(crate) struct RxElementR0 {
 impl RxElementR0 {
     /// The 11 or 29-bit identifier.
     pub(crate) fn frame_id(self) -> Id {
-        match self.xtd() {
-            // SAFETY: masked to 11 bits.
-            Xtd::ElevenBits => Id::Standard(unsafe {
-                StandardId::new_unchecked(((self.id() >> 18) & 0x7FF) as u16)
-            }),
-            // SAFETY: masked to 29 bits.
-            Xtd::TwentyNineBits => {
-                Id::Extended(unsafe { ExtendedId::new_unchecked(self.id() & 0x1FFF_FFFF) })
-            }
+        frame_id(self.xtd(), self.id())
+    }
+}
+
+/// The identifier in the 29 bits `id` of an element: a standard one is in the upper 11.
+fn frame_id(xtd: Xtd, id: u32) -> Id {
+    match xtd {
+        // SAFETY: masked to 11 bits.
+        Xtd::ElevenBits => {
+            Id::Standard(unsafe { StandardId::new_unchecked(((id >> 18) & 0x7FF) as u16) })
         }
+        // SAFETY: masked to 29 bits.
+        Xtd::TwentyNineBits => Id::Extended(unsafe { ExtendedId::new_unchecked(id & 0x1FFF_FFFF) }),
     }
 }
 
