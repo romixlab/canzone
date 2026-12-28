@@ -503,6 +503,11 @@ pub struct FdCanConfig {
     /// "babbling idiot" scenarios where the application program erroneously requests too many
     /// transmissions.
     pub transmit_pause: bool,
+    /// Start value of the message RAM watchdog (RWD.WDC), in periods of `fdcan_pclk`; 0 turns it off.
+    ///
+    /// When the message RAM does not finish an access in that time, the controller sets
+    /// [Interrupts::WATCHDOG]. The longest time, 255, by default: other instances may use the same RAM.
+    pub ram_watchdog: u8,
     /// Enabled or disables the pausing between transmissions
     ///
     /// This feature looses up burst transmissions coming from a single node and it protects against
@@ -586,6 +591,13 @@ impl FdCanConfig {
         self
     }
 
+    /// Sets the start value of the message RAM watchdog, 0 turns it off. See [FdCanConfig::ram_watchdog].
+    #[inline]
+    pub const fn set_ram_watchdog(mut self, start: u8) -> Self {
+        self.ram_watchdog = start;
+        self
+    }
+
     /// If this is set, the FDCAN uses the CAN FD frame format as specified by the Bosch CAN
     /// FD Specification V1.0.
     #[inline]
@@ -660,6 +672,7 @@ impl Default for FdCanConfig {
             dbtr: DataBitTiming::default(),
             automatic_retransmit: true,
             transmit_pause: false,
+            ram_watchdog: u8::MAX,
             frame_transmit: FrameTransmissionConfig::ClassicCanOnly,
             non_iso_mode: false,
             edge_filtering: false,
@@ -788,6 +801,7 @@ impl FdCan<ConfigMode> {
         self.set_nominal_bit_timing(config.nbtr);
         self.set_automatic_retransmit(config.automatic_retransmit);
         self.set_transmit_pause(config.transmit_pause);
+        self.set_ram_watchdog(config.ram_watchdog);
         self.set_frame_transmit(config.frame_transmit);
         self.config.interrupts = config.interrupts;
         self.config.automatic_bus_off_recovery = config.automatic_bus_off_recovery;
@@ -843,6 +857,13 @@ impl FdCan<ConfigMode> {
     pub fn set_transmit_pause(&mut self, enabled: bool) {
         self.can.cccr().modify(|w| w.set_txp(enabled));
         self.config.transmit_pause = enabled;
+    }
+
+    /// Sets the start value of the message RAM watchdog, 0 turns it off. See [FdCanConfig::ram_watchdog].
+    #[inline]
+    pub fn set_ram_watchdog(&mut self, start: u8) {
+        self.can.rwd().modify(|w| w.set_wdc(start));
+        self.config.ram_watchdog = start;
     }
 
     /// Configures non-iso mode. See [`FdCanConfig::set_non_iso_mode`]

@@ -118,11 +118,15 @@ mod counting {
         /// ECC errors in the message RAM that gave the reader wrong data, like [Self::RamErrorCorrected].
         #[count(error)]
         RamErrorUncorrected,
+        /// The message RAM did not finish an access in time (IR.WDI), see
+        /// [FdCanConfig::ram_watchdog](crate::config::FdCanConfig::ram_watchdog).
+        #[count(error)]
+        RamWatchdog,
     }
 
     impl CanEvent {
         /// Every event, for reading all counters.
-        pub const ALL: [Self; 11] = [
+        pub const ALL: [Self; 12] = [
             Self::FramesReceived,
             Self::FramesSent,
             Self::RxFifo0Lost,
@@ -134,6 +138,7 @@ mod counting {
             Self::ProtocolErrorData,
             Self::RamErrorCorrected,
             Self::RamErrorUncorrected,
+            Self::RamWatchdog,
         ];
 
         /// The interrupts that feed the counters, all but [Self::FramesReceived] and the message RAM errors, which have
@@ -156,7 +161,7 @@ mod counting {
     }
 
     /// Events counted once per flag.
-    const FLAGGED: [(Interrupts, CanEvent); 5] = [
+    const FLAGGED: [(Interrupts, CanEvent); 6] = [
         (Interrupts::RX_FIFO0_MESSAGE_LOST, CanEvent::RxFifo0Lost),
         (Interrupts::RX_FIFO1_MESSAGE_LOST, CanEvent::RxFifo1Lost),
         (
@@ -168,6 +173,7 @@ mod counting {
             CanEvent::ProtocolErrorArbitration,
         ),
         (Interrupts::PROTOCOL_ERROR_DATA, CanEvent::ProtocolErrorData),
+        (Interrupts::WATCHDOG, CanEvent::RamWatchdog),
     ];
 
     /// Per-instance state: the counters and what is needed to count each frame and state change once.
