@@ -141,7 +141,9 @@ impl<M: Transmit> FdCan<M> {
     /// Whether [FdCan::transmit] would fail with [Error::TxQueueFull].
     #[inline]
     pub fn tx_queue_is_full(&self) -> bool {
-        self.can.txfqs().read().tfqf() || self.mixed_fifo_is_pending()
+        self.can.txfqs().read().tfqf()
+            || self.mixed_fifo_is_pending()
+            || crate::prepared_tx::fifo_is_reserved(self.instance)
     }
 
     /// Whether a frame is pending in the FIFO of a layout that has dedicated buffers too.
@@ -263,9 +265,12 @@ impl<M: Transmit> FdCan<M> {
     }
 
     /// Frames the TX FIFO takes now: its free elements (TXFQS.TFFL), at most 1 on an H7 layout with dedicated
-    /// buffers too, see [FdCan::transmit].
+    /// buffers too, see [FdCan::transmit], and 0 while a frame is [armed](FdCan::arm_transmit).
     #[inline]
     pub fn tx_fifo_free_level(&self) -> u8 {
+        if crate::prepared_tx::fifo_is_reserved(self.instance) {
+            return 0;
+        }
         let free = self.can.txfqs().read().tffl();
         #[cfg(feature = "h7")]
         if self.config.layout.tx_buffers_len != 0 {

@@ -8,8 +8,9 @@ use core::cell::RefCell;
 use canzone::config::TimestampPrescaler;
 use canzone::pac::message_ram::FrameFormat;
 use canzone::{
-    ExtendedId, FdCan, FdCanInstance, Id, InternalLoopbackMode, InterruptLine, Interrupts, RxFifo,
-    RxFrameHeader, StandardId, TimestampExtender, TxEvent, TxEventReader, TxFrameHeader,
+    ArmedTx, Error, ExtendedId, FdCan, FdCanInstance, Id, InternalLoopbackMode, InterruptLine,
+    Interrupts, RxFifo, RxFrameHeader, StandardId, TimestampExtender, TxEvent, TxEventReader,
+    TxFrameHeader, TxOutcome,
 };
 use critical_section::Mutex;
 use embassy_time::{Duration, Instant, block_for};
@@ -191,12 +192,10 @@ pub fn full_fifo_loses_the_newest_event(can: &mut Can) {
 
 /// Starts a frame at a count of TIM3 without the CPU: the compare event makes a DMA write TXBAR.
 pub trait TimedStart {
-    /// The FIFO element a frame goes into next (TXFQS.TFQPI).
-    fn put_index(&self) -> u8;
-    /// At the count `at` of TIM3, `requests` goes into TXBAR.
-    fn arm(&mut self, at: u16, requests: u32);
-    /// Nothing starts any more, unless the count was reached before.
-    fn disarm(&mut self);
+    /// The DMA writes the request of `frame` at the count `at` of TIM3.
+    fn arm(&mut self, at: u16, frame: &ArmedTx);
+    /// Stops the DMA and returns whether it had written.
+    fn disarm(&mut self) -> bool;
 }
 
 /// How late frames started, in µs of TIM3.
@@ -222,18 +221,19 @@ pub fn dma_starts_frames(can: &mut Can, start: &mut impl TimedStart) {
     let (mut by_dma, mut by_cpu) = (Late::default(), Late::default());
     for n in 0..TIMED_FRAMES {
         let header = marked(TxFrameHeader::classic(id()), n as u8);
-        let requests = 1 << start.put_index();
-        // the frame stays in its element: the DMA requests it, not the driver
-        let _prepared = defmt::unwrap!(can.prepare_transmit(header, &n.to_le_bytes()));
+        let prepared = defmt::unwrap!(can.prepare_transmit(header, &n.to_le_bytes()));
+        let armed = defmt::unwrap!(can.arm_transmit(prepared));
         let at = can.timestamp_counter().wrapping_add(100 + (n % 7) as u16);
         critical_section::with(|_| {
-            start.arm(at, requests);
+            start.arm(at, &armed);
             while can.timestamp_counter().wrapping_sub(at) as i16 <= 20 {}
         });
         by_dma.add(event(can).timestamp.wrapping_sub(at));
-        start.disarm();
+        defmt::assert!(start.disarm(), "sent without the DMA");
+        let request = defmt::unwrap!(can.armed_transmit_started(armed));
         receive(can);
         block_for(Duration::from_micros(200));
+        defmt::assert_eq!(request.outcome(), Ok(Some(TxOutcome::Sent)));
 
         let prepared = defmt::unwrap!(can.prepare_transmit(header, &n.to_le_bytes()));
         let at = can.timestamp_counter().wrapping_add(100 + (n % 7) as u16);
@@ -253,17 +253,27 @@ pub fn dma_starts_frames(can: &mut Can, start: &mut impl TimedStart) {
 pub fn dma_start_called_off(can: &mut Can, start: &mut impl TimedStart) {
     for n in 0..100u8 {
         let header = marked(TxFrameHeader::classic(id()), n);
-        let requests = 1 << start.put_index();
-        let _prepared = defmt::unwrap!(can.prepare_transmit(header, &[0xEE]));
+        let prepared = defmt::unwrap!(can.prepare_transmit(header, &[0xEE]));
+        let armed = defmt::unwrap!(can.arm_transmit(prepared));
         let at = can.timestamp_counter().wrapping_add(100);
-        start.arm(at, requests);
+        start.arm(at, &armed);
+        // no other frame takes the element meanwhile
+        defmt::assert_eq!(can.transmit(header, &[0xDD]), Err(Error::TxQueueFull));
         block_for(Duration::from_micros(40));
-        start.disarm();
+        defmt::assert!(!start.disarm(), "too late to call it off");
+        let prepared = defmt::unwrap!(can.call_off_transmit(armed));
         block_for(Duration::from_micros(400));
         defmt::assert_eq!(can.tx_pending_count(), 0);
         defmt::assert!(defmt::unwrap!(can.take_tx_event()).is_none());
-        defmt::unwrap!(can.transmit(marked(header, n ^ 0x80), &[n]));
-        defmt::assert_eq!(event(can).marker, n ^ 0x80);
+        // the CPU can still start it, or an urgent frame takes its element
+        let marker = if n % 2 == 0 {
+            defmt::unwrap!(can.start_transmit(prepared));
+            n
+        } else {
+            defmt::unwrap!(can.transmit(marked(header, n ^ 0x80), &[n]));
+            n ^ 0x80
+        };
+        defmt::assert_eq!(event(can).marker, marker);
         receive(can);
     }
 }

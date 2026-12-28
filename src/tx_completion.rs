@@ -360,8 +360,11 @@ pub(crate) fn check_free(can: Fdcan, buffer: TxBufferIdx) -> Result<(), Error> {
 /// The FIFO element to write next (TXFQS.TFQPI), [Error::TxQueueFull] without a free one.
 ///
 /// A running Tx scan can delay the put index after a request (RM0468 Rev 3 p. 2596), so an index that still points
-/// at a pending element is read again.
+/// at a pending element is read again. An armed frame holds the element until it started or was called off.
 pub(crate) fn free_fifo_element(can: Fdcan, instance: FdCanInstance) -> Result<TxBufferIdx, Error> {
+    if crate::prepared_tx::fifo_is_reserved(instance) {
+        return Err(Error::TxQueueFull);
+    }
     for _ in 0..SETTLE_READS {
         let status = can.txfqs().read();
         if status.tfqf() {
@@ -398,17 +401,29 @@ pub(crate) fn request(can: Fdcan, buffer: TxBufferIdx) -> Result<TxRequest, Erro
 /// [request] without a look at what the controller made of it. The state stays `Requested` until somebody asks, and
 /// [settle] tells the bits of the request before it apart then.
 ///
-/// The only place that writes TXBAR.
+/// The only place where the driver writes TXBAR. A DMA writes it for an [armed frame](crate::armed_tx).
 pub(crate) fn request_at_once(can: Fdcan, buffer: TxBufferIdx) -> Result<TxRequest, Error> {
+    before_request(can, buffer)?;
+    // Zeros have no effect, a read-modify-write could request a buffer again.
+    can.txbar().write_value(Txbar(1 << buffer.idx()));
+    requested(buffer)
+}
+
+/// Saves what the registers say about the last request of `buffer`, which the next one resets.
+/// [Error::TxBufferPending] if it has not ended.
+pub(crate) fn before_request(can: Fdcan, buffer: TxBufferIdx) -> Result<(), Error> {
     if !is_free(can, buffer)? {
         return Err(Error::TxBufferPending);
     }
+    crate::stats::before_tx_request(buffer.instance, can, 1 << buffer.idx());
+    Ok(())
+}
+
+/// Numbers the request that was just written to TXBAR, after [before_request].
+pub(crate) fn requested(buffer: TxBufferIdx) -> Result<TxRequest, Error> {
     let slot = slot(buffer)?;
     let next = Slot(slot.load(Ordering::Acquire)).next();
     let mask = 1u32 << buffer.idx();
-    crate::stats::before_tx_request(buffer.instance, can, mask);
-    // Zeros have no effect, a read-modify-write could request a buffer again.
-    can.txbar().write_value(Txbar(mask));
     slot.store(next.0, Ordering::Release);
     // The interrupt of the request before this one may still be to come. Its task has to go before the task that waits
     // for this one takes the waker over.
@@ -454,6 +469,16 @@ pub(crate) fn save_outcomes(can: Fdcan, instance: FdCanInstance) {
         _ = refresh(can, TxBufferIdx { instance, idx });
     }
 }
+
+/// Wakes the task that waits for a place in the FIFO.
+#[cfg(feature = "asynchronous")]
+pub(crate) fn wake_space(instance: FdCanInstance) {
+    tracker(instance).space.wake();
+}
+
+/// Without async waits there is nobody to wake.
+#[cfg(not(feature = "asynchronous"))]
+pub(crate) fn wake_space(_: FdCanInstance) {}
 
 /// Wakes the waiting tasks when a transmission completed or a cancellation finished.
 #[cfg(feature = "asynchronous")]
@@ -706,6 +731,7 @@ mod tests {
     use super::test_lock::alone;
     use super::*;
     use crate::InternalLoopbackMode;
+    use crate::PreparedTx;
     use crate::config::FdCanConfig;
     use core::marker::PhantomData;
 
@@ -1119,6 +1145,61 @@ mod tests {
         }
         #[cfg(not(feature = "h7"))]
         assert_eq!(driver.tx_data_len_max(), 64);
+    }
+
+    #[test]
+    fn armed_frame_keeps_the_fifo() {
+        let _alone = alone();
+        let mut block = [0; 0x400 / 4];
+        let can = registers(&mut block);
+        let instance = FdCanInstance::FdCan1;
+        let mut driver = driver(can, instance);
+        can.txfqs().modify(|w| w.set_tfqpi(1));
+        let element = buffer(instance, 1);
+        // the bits of the frame before, which was sent
+        let before = request(can, element).expect("element is free");
+        core_takes(can);
+        core_ends(can, 1, true, false);
+
+        let armed = driver.arm_transmit(PreparedTx::written(element));
+        let armed = armed.expect("the element is free");
+        assert_eq!(armed.request_bits(), 0b10);
+        assert_eq!(can.txbar().read().0, 0, "the driver requested it");
+        assert_eq!(free_fifo_element(can, instance), Err(Error::TxQueueFull));
+        assert_eq!(before.outcome_in(can), Ok(Some(TxOutcome::Sent)));
+
+        // called off: the FIFO is free and the frame can still be armed
+        let prepared = driver.call_off_transmit(armed);
+        assert_eq!(free_fifo_element(can, instance), Ok(element));
+        let armed = driver.arm_transmit(prepared.expect("nothing took the element"));
+        let armed = armed.expect("the element is free");
+
+        // the DMA writes, and the frame fails before the driver looks
+        can.txbar().write_value(Txbar(armed.request_bits()));
+        core_takes(can);
+        core_ends(can, 1, false, true);
+        let started = driver.armed_transmit_started(armed);
+        let started = started.expect("nothing took the element");
+        assert_eq!(started.outcome_in(can), Ok(Some(TxOutcome::NotSent)));
+        assert_eq!(before.outcome_in(can), Ok(Some(TxOutcome::Sent)));
+        assert_eq!(free_fifo_element(can, instance), Ok(element));
+    }
+
+    #[test]
+    fn config_mode_ends_an_armed_frame() {
+        let _alone = alone();
+        let mut block = [0; 0x400 / 4];
+        let can = registers(&mut block);
+        let instance = FdCanInstance::FdCan1;
+        let mut driver = driver(can, instance);
+        let armed = driver.arm_transmit(PreparedTx::written(buffer(instance, 0)));
+        let armed = armed.expect("the element is free");
+        on_config_mode(can, instance);
+        assert!(free_fifo_element(can, instance).is_ok());
+        assert_eq!(
+            driver.armed_transmit_started(armed),
+            Err(Error::PreparedTxTaken)
+        );
     }
 
     #[test]
