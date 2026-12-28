@@ -31,6 +31,7 @@ pub mod id;
 pub mod interrupt;
 mod message_ram_layout;
 pub mod power;
+pub mod prepared_tx;
 #[cfg(feature = "h7")]
 pub mod ram_errors;
 #[cfg(feature = "h7")]
@@ -68,6 +69,7 @@ pub use message_ram_layout::TxBufferIdx;
 #[cfg(feature = "h7")]
 pub use message_ram_layout::{DataFieldSize, MessageRamLayout};
 pub use power::SleepMode;
+pub use prepared_tx::PreparedTx;
 #[cfg(feature = "h7")]
 pub use ram_errors::{RamError, RamErrorKind};
 pub use rx_fifo_config::{RxFifoConfig, RxFifoMode};

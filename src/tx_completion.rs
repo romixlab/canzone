@@ -392,6 +392,8 @@ pub(crate) fn request(can: Fdcan, buffer: TxBufferIdx) -> Result<TxRequest, Erro
 /// Saves the outcomes before Config mode resets TXBRP, TXBTO and TXBCF (CCCR.CCE, RM0468 Rev 3 p. 2508) and drops
 /// what is still pending. Call it with CCCR.INIT set and CCE still clear.
 pub(crate) fn on_config_mode(can: Fdcan, instance: FdCanInstance) {
+    // the put index starts over
+    crate::prepared_tx::forget(instance);
     let tracker = tracker(instance);
     for (idx, slot) in tracker.slots.iter().enumerate() {
         let old = Slot(slot.load(Ordering::Acquire));

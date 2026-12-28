@@ -104,6 +104,35 @@ pub fn sent_and_cancelled(can: &mut Can) {
     defmt::assert_eq!(receive(can), 0x77);
 }
 
+/// A prepared frame goes out when it is started, not before (X2a).
+pub fn prepared_frame(can: &mut Can) {
+    for number in 0..=can.tx_fifo_free_level() {
+        let prepared = defmt::unwrap!(can.prepare_transmit(header(), &[number; 8]));
+        block_for(Duration::from_millis(1));
+        defmt::assert!(try_receive(can).is_none(), "sent before its start");
+        let request = defmt::unwrap!(can.start_transmit(prepared));
+        defmt::assert_eq!(wait_outcome(&request), TxOutcome::Sent);
+        defmt::assert_eq!(receive(can), number);
+    }
+}
+
+/// A frame sent in between takes the element of the prepared one, which then can't be started (X2a).
+pub fn prepared_frame_is_taken(can: &mut Can) {
+    let prepared = defmt::unwrap!(can.prepare_transmit(header(), &[1; 8]));
+    let urgent = defmt::unwrap!(can.transmit(header(), &[2; 8]));
+    defmt::assert_eq!(can.start_transmit(prepared), Err(Error::PreparedTxTaken));
+    defmt::assert_eq!(wait_outcome(&urgent), TxOutcome::Sent);
+    defmt::assert_eq!(receive(can), 2);
+    // Of two prepared frames only the last one is there.
+    let first = defmt::unwrap!(can.prepare_transmit(header(), &[3; 8]));
+    let second = defmt::unwrap!(can.prepare_transmit(header(), &[4; 8]));
+    defmt::assert_eq!(can.start_transmit(first), Err(Error::PreparedTxTaken));
+    let second = defmt::unwrap!(can.start_transmit(second));
+    defmt::assert_eq!(wait_outcome(&second), TxOutcome::Sent);
+    defmt::assert_eq!(receive(can), 4);
+    defmt::assert!(try_receive(can).is_none(), "a frame too many");
+}
+
 /// A frame on the bus is sent although it is cancelled (X3).
 pub fn cancelled_too_late(can: &mut Can) {
     let request = defmt::unwrap!(can.transmit(header(), &[1; 8]));

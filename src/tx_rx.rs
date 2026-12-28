@@ -8,7 +8,9 @@ use crate::pac::fdcan::Fdcan;
 use crate::pac::message_ram::{Esi, FrameFormat};
 use crate::pac::message_ram::{RxElementR0, RxElementR1, dlc_to_len};
 use crate::rx_fifo_config::{always, take_element};
-use crate::tx_completion::{self, TxRequest};
+#[cfg(feature = "h7")]
+use crate::tx_completion;
+use crate::tx_completion::TxRequest;
 use crate::{Error, FdCan, FdCanInstance};
 use exact_units::codec::{CanFdDlc, CanFdLengths, Coded};
 use exact_units::prefix::One;
@@ -122,7 +124,7 @@ impl<M: Transmit> FdCan<M> {
     /// priority in use, two consecutive FIFO frames may be sent in the wrong order. The workaround used here is to
     /// have only one FIFO element pending at any time.
     #[cfg(feature = "h7")]
-    fn mixed_fifo_is_pending(&self) -> bool {
+    pub(crate) fn mixed_fifo_is_pending(&self) -> bool {
         if self.config.layout.tx_buffers_len == 0 {
             return false;
         }
@@ -146,7 +148,7 @@ impl<M: Transmit> FdCan<M> {
 
     /// The lite cores have no dedicated buffers in FIFO mode.
     #[cfg(not(feature = "h7"))]
-    fn mixed_fifo_is_pending(&self) -> bool {
+    pub(crate) fn mixed_fifo_is_pending(&self) -> bool {
         false
     }
 
@@ -180,7 +182,7 @@ impl<M: Transmit> FdCan<M> {
 
     /// A frame with a marker needs a TX event FIFO.
     #[cfg(feature = "h7")]
-    fn check_marker(&self, tx_header: &TxFrameHeader) -> Result<(), Error> {
+    pub(crate) fn check_marker(&self, tx_header: &TxFrameHeader) -> Result<(), Error> {
         if tx_header.marker.is_some() && self.config.layout.tx_event_fifo_len == 0 {
             return Err(Error::NoTxEventFifo);
         }
@@ -228,25 +230,8 @@ impl<M: Transmit> FdCan<M> {
     /// on H7 it lies behind the dedicated buffers (Bosch M_CAN user manual, "Tx FIFO"). The FIFO is used in FIFO
     /// mode (TXBC.TFQM = 0, the reset value); the queue mode isn't supported.
     pub fn transmit(&mut self, tx_header: TxFrameHeader, data: &[u8]) -> Result<TxRequest, Error> {
-        #[cfg(feature = "h7")]
-        if self.config.layout.tx_fifo_or_queue_len == 0 {
-            return Err(Error::NoTxFifo);
-        }
-        #[cfg(feature = "h7")]
-        let max = self.config.layout.tx_buffers_data_size.max_len();
-        #[cfg(not(feature = "h7"))]
-        let max = 64;
-        let dlc = tx_header.dlc(data.len(), max)?;
-        #[cfg(feature = "h7")]
-        self.check_marker(&tx_header)?;
-        if self.mixed_fifo_is_pending() {
-            return Err(Error::TxQueueFull);
-        }
-        let idx = tx_completion::free_fifo_element(self.can, self.instance)?;
-        let mut tx_buffer = self.message_ram().tx_fifo_element(idx.idx)?;
-        tx_buffer.fill(&tx_header, dlc);
-        fill_data(tx_buffer.data, &tx_header, data);
-        tx_completion::request(self.can, idx)
+        let prepared = self.prepare_transmit(tx_header, data)?;
+        self.start_transmit(prepared)
     }
 
     /// Frames the TX FIFO takes now: its free elements (TXFQS.TFFL), at most 1 on an H7 layout with dedicated

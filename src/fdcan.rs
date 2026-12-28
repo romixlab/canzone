@@ -161,6 +161,9 @@ pub enum Error {
     TxBufferNotWritten,
     /// The TX buffer was requested at least twice since this [TxRequest](crate::TxRequest).
     TxRequestExpired,
+    /// Another frame went into the TX FIFO since this one was [prepared](FdCan::prepare_transmit), or the message RAM was
+    /// cleared.
+    PreparedTxTaken,
     /// The wait needs an interrupt source that is not enabled.
     InterruptDisabled,
     /// The instance was reset while it was in [SleepMode](crate::SleepMode), its registers lost their settings. Go on
@@ -561,6 +564,7 @@ impl<M> FdCan<M> {
         // Message RAM word to create valid parity/ECC checksums. This avoids it that reading from
         // uninitialized Message RAM sections will activate interrupt IR.BEC (Bit Error Corrected)
         // or IR.BEU (Bit Error Uncorrected). On STM32H72x and H73x the RAMECC unit reports them, see `ram_errors`.
+        crate::prepared_tx::forget(self.instance);
         let end = words.end.min(FDCAN_MSGRAM_LEN_WORDS);
         for i in words.start..end {
             unsafe {

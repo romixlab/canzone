@@ -61,6 +61,16 @@ mod tests {
     }
 
     #[test]
+    fn prepared_frame(mut board: Board) {
+        checks::prepared_frame(&mut loopback(&mut board));
+    }
+
+    #[test]
+    fn prepared_frame_is_taken(mut board: Board) {
+        checks::prepared_frame_is_taken(&mut loopback(&mut board));
+    }
+
+    #[test]
     fn cancelled_too_late(mut board: Board) {
         checks::cancelled_too_late(&mut loopback(&mut board));
     }
