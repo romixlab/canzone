@@ -9,6 +9,7 @@ All notable changes to this crate are recorded here, newest first. The format fo
 ### Added
 
 - The crate is licensed under MIT or Apache-2.0, at the user's choice.
+- `take_high_priority_message` and `read_high_priority_message` find and read an urgent frame behind older ones (F4).
 
 ## [0.6.5] - 2026-12-28
 

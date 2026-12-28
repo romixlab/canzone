@@ -20,6 +20,7 @@ pub mod message_ram_builder;
 
 pub mod fdcan;
 pub mod filter;
+pub mod high_priority;
 pub mod pac;
 pub mod util;
 
@@ -60,6 +61,7 @@ pub use fdcan::{
     RestrictedOperationMode, TestMode, TxPinControl,
 };
 pub use filter::{ExtendedFilter, FilterAction, FilterMatch, StandardFilter};
+pub use high_priority::{HighPriorityMessage, HighPriorityStorage};
 pub use id::{ExtendedId, Id, StandardId};
 pub use interrupt::{InterruptLine, Interrupts, on_interrupt};
 #[cfg(feature = "h7")]

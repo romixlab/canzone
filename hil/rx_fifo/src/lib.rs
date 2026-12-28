@@ -5,7 +5,8 @@
 
 use canzone::pac::fdcan::Fdcan;
 use canzone::{
-    FdCan, Id, InternalLoopbackMode, Interrupts, RxFifo, RxFifoConfig, RxFifoMode, StandardId,
+    FdCan, FilterAction, FilterMatch, HighPriorityMessage, HighPriorityStorage, Id,
+    InternalLoopbackMode, Interrupts, RxFifo, RxFifoConfig, RxFifoMode, StandardFilter, StandardId,
     TxFrameHeader,
 };
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -188,6 +189,68 @@ pub fn overwrite_and_late_acknowledge(can: &mut Can, regs: Fdcan, elements: u8) 
     }
 }
 
+/// ID of the frames that [high_priority_filter] marks.
+const URGENT: u16 = 0x010;
+
+/// Marks the frames of one ID as high-priority messages and stores them in FIFO 0 like all others, for
+/// [high_priority_is_read_first]. Filter element 0.
+pub fn high_priority_filter() -> StandardFilter {
+    let id = defmt::unwrap!(StandardId::new(URGENT));
+    StandardFilter {
+        matching: FilterMatch::Dual(id, id),
+        action: FilterAction::SetPriorityAndStoreInFifo0,
+    }
+}
+
+/// Blocking mode with [high_priority_filter]: a marked frame is found and read behind `elements - 1` older ones, stays
+/// in its place, and is reported even when the FIFO has no room for it (FEATURES.md F4).
+pub fn high_priority_is_read_first(can: &mut Can, elements: u8) {
+    let urgent = Id::Standard(defmt::unwrap!(StandardId::new(URGENT)));
+    let send_urgent = |can: &mut Can, number: u8| {
+        defmt::unwrap!(can.transmit(TxFrameHeader::classic(urgent), &[number]));
+        block_for(FRAME_TIME);
+    };
+    let found = |storage| HighPriorityMessage {
+        extended: false,
+        filter_index: 0,
+        storage,
+    };
+    let last = elements - 1;
+    for number in 0..last {
+        send(can, number);
+    }
+    defmt::assert_eq!(can.take_high_priority_message(), None);
+    send_urgent(can, 200);
+    let message = defmt::unwrap!(can.take_high_priority_message());
+    let stored = HighPriorityStorage::Fifo {
+        fifo: FIFO,
+        index: last,
+    };
+    defmt::assert_eq!(message, found(stored));
+    defmt::assert_eq!(can.take_high_priority_message(), None);
+
+    let mut data = [0; 64];
+    let read = can.read_high_priority_message(&message, &mut data);
+    let (header, len) = defmt::unwrap!(defmt::unwrap!(read));
+    defmt::assert_eq!((header.id, len, data[0]), (urgent, 1, 200));
+    defmt::assert_eq!(can.rx_fifo_fill_level(FIFO), elements);
+
+    // full: reported, not stored
+    send_urgent(can, 201);
+    let lost = defmt::unwrap!(can.take_high_priority_message());
+    defmt::assert_eq!(lost, found(HighPriorityStorage::Lost));
+    defmt::assert!(can.take_rx_fifo_message_lost(FIFO));
+    defmt::assert!(defmt::unwrap!(can.read_high_priority_message(&lost, &mut data)).is_none());
+
+    // in its turn it comes out like any other frame
+    for number in 0..last {
+        defmt::assert_eq!(take(can), Some(number));
+    }
+    let (header, _) = defmt::unwrap!(defmt::unwrap!(can.receive_fifo(FIFO, &mut data)));
+    defmt::assert_eq!((header.id, data[0]), (urgent, 200));
+    defmt::assert!(defmt::unwrap!(can.read_high_priority_message(&message, &mut data)).is_none());
+}
+
 /// Whether [pause] ran.
 static PAUSED: AtomicBool = AtomicBool::new(false);
 
@@ -225,7 +288,10 @@ pub fn overwrite_survives_a_pause(
         let paused = PAUSED.load(Ordering::Relaxed);
         let deadline = Instant::now() + FILL_TIMEOUT;
         while !(PAUSED.load(Ordering::Relaxed) && can.is_idle()) {
-            defmt::assert!(Instant::now() < deadline, "no interrupt, or frames not sent");
+            defmt::assert!(
+                Instant::now() < deadline,
+                "no interrupt, or frames not sent"
+            );
         }
         block_for(FRAME_TIME);
 
