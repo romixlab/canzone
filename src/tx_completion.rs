@@ -1058,6 +1058,36 @@ mod tests {
     }
 
     #[test]
+    fn the_longest_data_is_that_of_a_tx_element() {
+        let _alone = alone();
+        let mut block = [0; 0x400 / 4];
+        let can = registers(&mut block);
+        #[cfg_attr(
+            not(feature = "h7"),
+            expect(unused_mut, reason = "the layout is fixed")
+        )]
+        let mut driver = driver(can, FdCanInstance::FdCan1);
+        #[cfg(feature = "h7")]
+        {
+            use crate::message_ram_layout::DataFieldSize;
+            let layout = &mut driver.config.layout;
+            (layout.tx_buffers_len, layout.tx_fifo_or_queue_len) = (0, 0);
+            assert_eq!(driver.tx_data_len_max(), 0);
+            for (size, len) in [(DataFieldSize::_8Bytes, 8), (DataFieldSize::_48Bytes, 48)] {
+                let layout = &mut driver.config.layout;
+                layout.tx_buffers_data_size = size;
+                (layout.tx_buffers_len, layout.tx_fifo_or_queue_len) = (1, 0);
+                assert_eq!(driver.tx_data_len_max(), len);
+                let layout = &mut driver.config.layout;
+                (layout.tx_buffers_len, layout.tx_fifo_or_queue_len) = (0, 3);
+                assert_eq!(driver.tx_data_len_max(), len);
+            }
+        }
+        #[cfg(not(feature = "h7"))]
+        assert_eq!(driver.tx_data_len_max(), 64);
+    }
+
+    #[test]
     fn full_fifo_is_refused() {
         let _alone = alone();
         let mut block = [0; 0x400 / 4];

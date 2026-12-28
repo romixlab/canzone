@@ -6,6 +6,10 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 ## [Unreleased]
 
+### Added
+
+- `FdCan::tx_data_len_max` tells the longest data a TX element holds, before a frame fails with `WrongDataSize`. (X2)
+
 ## [0.6.1] - 2026-12-28
 
 ### Added

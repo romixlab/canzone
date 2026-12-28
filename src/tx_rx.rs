@@ -265,6 +265,22 @@ impl<M: Transmit> FdCan<M> {
         free
     }
 
+    /// The longest data, in bytes, that a TX element of the message RAM holds: dedicated buffers and the FIFO have the
+    /// same size. A longer frame fails with [Error::WrongDataSize]. 0 on a layout without TX elements.
+    pub fn tx_data_len_max(&self) -> usize {
+        #[cfg(feature = "h7")]
+        {
+            let layout = &self.config.layout;
+            if layout.tx_buffers_len == 0 && layout.tx_fifo_or_queue_len == 0 {
+                return 0;
+            }
+            layout.tx_buffers_data_size.max_len().into()
+        }
+        // fixed on the lite cores (RM0444, "Message RAM")
+        #[cfg(not(feature = "h7"))]
+        64
+    }
+
     /// Whether every element of the TX FIFO is free, also on a layout with dedicated buffers, where
     /// [FdCan::tx_fifo_free_level] is at most 1. `true` without a FIFO.
     ///
