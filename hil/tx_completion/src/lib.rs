@@ -113,6 +113,15 @@ pub fn prepared_frame(can: &mut Can) {
         let request = defmt::unwrap!(can.start_transmit(prepared));
         defmt::assert_eq!(wait_outcome(&request), TxOutcome::Sent);
         defmt::assert_eq!(receive(can), number);
+
+        let prepared = defmt::unwrap!(can.prepare_transmit(header(), &[number; 8]));
+        let request = defmt::unwrap!(can.start_transmit_at_once(prepared));
+        if number % 2 == 0 {
+            // The first look comes after the frame, whose outcome is that of the one before.
+            block_for(Duration::from_millis(1));
+        }
+        defmt::assert_eq!(wait_outcome(&request), TxOutcome::Sent);
+        defmt::assert_eq!(receive(can), number);
     }
 }
 

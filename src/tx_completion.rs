@@ -373,10 +373,28 @@ pub(crate) fn free_fifo_element(can: Fdcan, instance: FdCanInstance) -> Result<T
     Err(Error::TxQueueFull)
 }
 
-/// Requests the transmission of `buffer`, whose element is written. The only place that writes TXBAR.
+/// Requests the transmission of `buffer`, whose element is written.
 ///
 /// Call it only with the `FdCan` borrowed mutably: two requests of one buffer must not overlap.
 pub(crate) fn request(can: Fdcan, buffer: TxBufferIdx) -> Result<TxRequest, Error> {
+    let request = request_at_once(can, buffer)?;
+    let mask = 1u32 << buffer.idx();
+    // Until the request shows in TXBRP, the bits of the one before it are in the way. A stopped core takes none.
+    for _ in 0..SETTLE_READS {
+        let is_taken = can.txbrp().read().0 & mask != 0 || can.txbar().read().0 & mask == 0;
+        if is_taken || can.cccr().read().init() {
+            break;
+        }
+    }
+    refresh(can, buffer)?;
+    Ok(request)
+}
+
+/// [request] without a look at what the controller made of it. The state stays `Requested` until somebody asks, and
+/// [settle] tells the bits of the request before it apart then.
+///
+/// The only place that writes TXBAR.
+pub(crate) fn request_at_once(can: Fdcan, buffer: TxBufferIdx) -> Result<TxRequest, Error> {
     if !is_free(can, buffer)? {
         return Err(Error::TxBufferPending);
     }
@@ -392,14 +410,6 @@ pub(crate) fn request(can: Fdcan, buffer: TxBufferIdx) -> Result<TxRequest, Erro
     #[cfg(feature = "asynchronous")]
     tracker(buffer.instance).wake_finished(mask);
     crate::stats::after_tx_request(buffer.instance, mask);
-    // Until the request shows in TXBRP, the bits of the one before it are in the way. A stopped core takes none.
-    for _ in 0..SETTLE_READS {
-        let is_taken = can.txbrp().read().0 & mask != 0 || can.txbar().read().0 & mask == 0;
-        if is_taken || can.cccr().read().init() {
-            break;
-        }
-    }
-    refresh(can, buffer)?;
     Ok(TxRequest {
         buffer,
         generation: next.generation(),

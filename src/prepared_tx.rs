@@ -102,6 +102,17 @@ impl<M: Transmit> FdCan<M> {
         let buffer = prepared.check(self.instance)?;
         tx_completion::request(self.can, buffer)
     }
+
+    /// [FdCan::start_transmit] that doesn't wait until the controller took the request, for a caller that starts a frame
+    /// on another instance next.
+    ///
+    /// The [TxRequest] is as good: whoever asks for its outcome first does the rest. Ask while the frame is on its way:
+    /// the first look at one that was sent already can take several hundred register reads.
+    #[inline]
+    pub fn start_transmit_at_once(&mut self, prepared: PreparedTx) -> Result<TxRequest, Error> {
+        let buffer = prepared.check(self.instance)?;
+        tx_completion::request_at_once(self.can, buffer)
+    }
 }
 
 #[cfg(test)]
