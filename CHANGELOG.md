@@ -6,6 +6,8 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-28
+
 ### Added
 
 - The message RAM watchdog is on by default (`FdCanConfig::ram_watchdog`), and `CanEvent::RamWatchdog` counts its alarms. (R7)
