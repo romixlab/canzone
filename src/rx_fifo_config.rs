@@ -185,6 +185,21 @@ fn mode_and_elements(can: Fdcan, fifo: RxFifo) -> (bool, u8) {
     }
 }
 
+/// The get index of `fifo` if element `index` holds a frame that can be read, `None` otherwise. In overwrite mode the
+/// oldest frame of a full FIFO can't: the controller may be writing over it.
+pub(crate) fn holds(can: Fdcan, fifo: RxFifo, index: u8) -> Option<u8> {
+    let (overwrite, elements) = mode_and_elements(can, fifo);
+    let status = can.rxfs(fifo.nr()).read();
+    let oldest = status.fgi();
+    if index >= elements || oldest >= elements {
+        return None;
+    }
+    // How many frames are older than the one in `index`.
+    let older = (index + elements - oldest) % elements;
+    let overwritten = overwrite && status.ff() && older == 0;
+    (older < status.ffl() && !overwritten).then_some(oldest)
+}
+
 /// Takes one element out of `fifo`: calls `read` with its index, then acknowledges it. `None` when the FIFO is empty.
 ///
 /// In overwrite mode `read` runs again, with another index, when the controller may have written the element meanwhile.
@@ -378,6 +393,29 @@ mod tests {
                 });
                 assert_eq!(taken, Ok(None));
                 assert_eq!(acknowledged(can, fifo), UNTOUCHED);
+            }
+        }
+    }
+
+    /// Every element of every fill level, and the one that a full FIFO in overwrite mode may be losing.
+    #[test]
+    fn holds_only_the_waiting_frames() {
+        for mode in [RxFifoMode::Blocking, RxFifoMode::Overwrite] {
+            let mut registers = Registers::new();
+            let can = fifos(&mut registers, mode);
+            for fifo in FIFOS {
+                for level in 0..=ELEMENTS {
+                    for get in 0..ELEMENTS {
+                        set_status(can, fifo, level, get);
+                        let skipped = u8::from(mode == RxFifoMode::Overwrite && level == ELEMENTS);
+                        for older in 0..ELEMENTS {
+                            let index = (get + older) % ELEMENTS;
+                            let waits = (skipped..level).contains(&older);
+                            assert_eq!(holds(can, fifo, index), waits.then_some(get));
+                        }
+                        assert_eq!(holds(can, fifo, ELEMENTS), None);
+                    }
+                }
             }
         }
     }

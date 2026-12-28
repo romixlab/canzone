@@ -29,7 +29,7 @@ mod tests {
         DataFieldSize, FdCan, InternalLoopbackMode, Interrupts, RxFifo, RxFifoConfig, RxFifoMode,
     };
     use cortex_m::peripheral::syst::SystClkSource;
-    use hil_b135::{Board, fdcan1_config, fifo_layout};
+    use hil_b135::{Board, fdcan1_config, fifo_layout, id_sweep_config};
     use hil_rx_fifo as checks;
 
     /// Elements of RX FIFO 0 in [fifo_layout].
@@ -53,6 +53,16 @@ mod tests {
     fn blocking_keeps_the_oldest(mut board: Board) {
         let mut can = loopback(&mut board, RxFifoConfig::default());
         checks::blocking_keeps_the_oldest(&mut can, ELEMENTS);
+    }
+
+    #[test]
+    fn high_priority_is_read_first(mut board: Board) {
+        /// Elements of RX FIFO 0 in [id_sweep_config], which has room for filters.
+        const ELEMENTS: u8 = 16;
+        let mut can = id_sweep_config(&mut board);
+        defmt::unwrap!(can.set_standard_filter(0, Some(checks::high_priority_filter())));
+        let mut can = defmt::unwrap!(can.into_internal_loopback());
+        checks::high_priority_is_read_first(&mut can, ELEMENTS);
     }
 
     #[test]

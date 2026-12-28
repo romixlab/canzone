@@ -51,6 +51,14 @@ mod tests {
     }
 
     #[test]
+    fn high_priority_is_read_first(mut board: Board) {
+        let mut can = board.fdcan1_config();
+        defmt::unwrap!(can.set_standard_filter(0, Some(checks::high_priority_filter())));
+        let mut can = defmt::unwrap!(can.into_internal_loopback());
+        checks::high_priority_is_read_first(&mut can, ELEMENTS);
+    }
+
+    #[test]
     fn overwrite_returns_every_frame_until_full(mut board: Board) {
         let mut can = loopback(&mut board, checks::OVERWRITE);
         checks::overwrite_returns_every_frame_until_full(&mut can, ELEMENTS);
