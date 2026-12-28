@@ -1,9 +1,9 @@
 # Working on this crate
 
 `canzone` is a stand-alone `no_std` driver for the Bosch M_CAN / ST FDCAN peripheral. Intended targets: STM32 H7,
-H5, G0, G4 and L5. Today H7, (partially) G0 and G4 (untested on hardware) exist.
+H5, G0, G4 and L5. Today H7, G0 and G4 (untested on hardware) exist.
 It has no external PAC or HAL dependency: registers live in `src/pac` (generated from stm32-data). Optional
-async support is built on embassy-sync. Design goals are listed in [README.md](README.md).
+async support is built on embassy-sync. What it is for and its design rules are in [README.md](README.md).
 
 > **Temporary:** the crate is under heavy development. Breaking changes are not only acceptable but wanted
 > if they bring a better design: don't keep compatibility shims, deprecated aliases or awkward APIs just to
@@ -48,7 +48,7 @@ its relevance for analyzers vs. nodes, and its test coverage.
 | `src/bit_timing.rs` | Const calculator: bit rate and sample point to nominal / data bit timing |
 | `src/message_ram_builder.rs` | Const typestate builder for the H7 message RAM layout |
 | `src/message_ram_layout.rs` | `MessageRamLayout`, element accessors, `TxBufferIdx` |
-| `src/tx_rx.rs` | Transmit / receive (RX is mostly commented-out code to port) |
+| `src/tx_rx.rs` | Frame headers, transmit into the FIFO, receive from the RX FIFOs |
 | `src/timestamp.rs`, `src/tx_event.rs` | Timestamp counter and its extension over the wrap, TX events of marked frames |
 | `src/tx_completion.rs`, `src/tx_queue_time.rs` | Outcome of each transmit request, async waits, cancellation; time in the TX queue |
 | `src/power.rs` | Sleep and wake-up, clock divider, async mode changes |
