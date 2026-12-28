@@ -9,5 +9,6 @@ description = "Checks of transmit requests and queue times shared by the HIL cra
 hil-common = { path = "../common" }
 # the board's crate selects the chip
 canzone = { path = "../..", default-features = false, features = ["asynchronous", "defmt"] }
+critical-section = "1.2"
 defmt = "1.1.1"
 embassy-time = "0.5.1"

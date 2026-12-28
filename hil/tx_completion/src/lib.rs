@@ -24,8 +24,7 @@ const FRAME_BITS: core::ops::RangeInclusive<u64> = 111..=135;
 /// Longer than a full TX FIFO takes.
 const TIMEOUT: Duration = Duration::from_millis(10);
 
-const TX_ENDED: Interrupts =
-    Interrupts::TX_COMPLETED.union(Interrupts::TX_CANCELLATION_FINISHED);
+const TX_ENDED: Interrupts = Interrupts::TX_COMPLETED.union(Interrupts::TX_CANCELLATION_FINISHED);
 
 fn header() -> TxFrameHeader {
     TxFrameHeader::classic(Id::Standard(defmt::unwrap!(StandardId::new(0x123))))
@@ -123,6 +122,41 @@ pub fn prepared_frame(can: &mut Can) {
         defmt::assert_eq!(wait_outcome(&request), TxOutcome::Sent);
         defmt::assert_eq!(receive(can), number);
     }
+}
+
+/// The bits of the frame before are gone soon after a request, also while other frames wait. canzone takes the bits for
+/// those of the new one after 16 looks (X2a).
+///
+/// `look` reads TXBRP and TXBTO.
+pub fn old_bits_go(can: &mut Can, look: impl Fn() -> (u32, u32)) {
+    // more frames than there are elements, so that each has old bits
+    for _ in 0..2 * MAX_FIFO {
+        let request = defmt::unwrap!(can.transmit(header(), &[0; 8]));
+        defmt::assert_eq!(wait_outcome(&request), TxOutcome::Sent);
+        receive(can);
+    }
+    let mut most = 0;
+    for number in 0..1000 {
+        for _ in 0..number % 3 {
+            defmt::unwrap!(can.transmit(header(), &[0; 8]));
+        }
+        // another moment of the frame on the wire each time
+        block_for(Duration::from_micros(number % 100));
+        let prepared = defmt::unwrap!(can.prepare_transmit(header(), &[1; 8]));
+        let (pending, sent) = look();
+        let looks = critical_section::with(|_| {
+            defmt::unwrap!(can.start_transmit_at_once(prepared));
+            (0..100u32).find(|_| {
+                let (now_pending, now_sent) = look();
+                now_pending & !pending != 0 || sent & !now_sent != 0
+            })
+        });
+        most = most.max(defmt::unwrap!(looks, "the old bits stay"));
+        block_for(Duration::from_millis(1));
+        while try_receive(can).is_some() {}
+    }
+    defmt::info!("looks that still showed old bits: {}", most);
+    defmt::assert!(most <= 4, "{} looks", most);
 }
 
 /// A frame sent in between takes the element of the prepared one, which then can't be started (X2a).

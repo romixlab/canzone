@@ -288,6 +288,11 @@ impl Seen {
 /// kernel clock cycles (seen on STM32H725).
 const SETTLE_READS: u32 = 256;
 
+/// Looks at a request the core has taken, after which its bits can't be those of the request before it. On an STM32G0B1
+/// and an STM32H725 they were gone at the first look (`hil/tx_completion`). Each look costs an interrupt about 1 us on
+/// a Cortex-M0+ at 64 MHz.
+const OWN_BITS_READS: u32 = 16;
+
 /// The state after `state` (`Requested` or `Pending`) by what the registers show.
 ///
 /// A new request resets TXBTO and TXBCF some clock cycles after the TXBAR write. Until they were seen clear, set
@@ -296,7 +301,7 @@ const SETTLE_READS: u32 = 256;
 fn settle(state: State, mut read: impl FnMut() -> Seen) -> State {
     let mut own_bits = state == State::Pending;
     let mut last = Seen::default();
-    for _ in 0..SETTLE_READS {
+    for _ in 0..OWN_BITS_READS {
         last = read();
         if last.pending {
             return State::Pending;
