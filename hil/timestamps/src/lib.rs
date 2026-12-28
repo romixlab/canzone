@@ -189,6 +189,85 @@ pub fn full_fifo_loses_the_newest_event(can: &mut Can) {
     defmt::assert_eq!(event(can).marker, 0x77);
 }
 
+/// Starts a frame at a count of TIM3 without the CPU: the compare event makes a DMA write TXBAR.
+pub trait TimedStart {
+    /// The FIFO element a frame goes into next (TXFQS.TFQPI).
+    fn put_index(&self) -> u8;
+    /// At the count `at` of TIM3, `requests` goes into TXBAR.
+    fn arm(&mut self, at: u16, requests: u32);
+    /// Nothing starts any more, unless the count was reached before.
+    fn disarm(&mut self);
+}
+
+/// How late frames started, in µs of TIM3.
+#[derive(Default, defmt::Format)]
+struct Late {
+    max: u16,
+    /// 0, 1, 2, 3 µs, and more.
+    counts: [u32; 5],
+}
+
+impl Late {
+    fn add(&mut self, late: u16) {
+        self.max = self.max.max(late);
+        self.counts[usize::from(late).min(4)] += 1;
+    }
+}
+
+const TIMED_FRAMES: u32 = 500;
+
+/// Frames that a DMA starts begin at the planned count, with interrupts off and the CPU busy on the controller's bus.
+/// For comparison the CPU starts as many, with nothing else to do.
+pub fn dma_starts_frames(can: &mut Can, start: &mut impl TimedStart) {
+    let (mut by_dma, mut by_cpu) = (Late::default(), Late::default());
+    for n in 0..TIMED_FRAMES {
+        let header = marked(TxFrameHeader::classic(id()), n as u8);
+        let requests = 1 << start.put_index();
+        // the frame stays in its element: the DMA requests it, not the driver
+        let _prepared = defmt::unwrap!(can.prepare_transmit(header, &n.to_le_bytes()));
+        let at = can.timestamp_counter().wrapping_add(100 + (n % 7) as u16);
+        critical_section::with(|_| {
+            start.arm(at, requests);
+            while can.timestamp_counter().wrapping_sub(at) as i16 <= 20 {}
+        });
+        by_dma.add(event(can).timestamp.wrapping_sub(at));
+        start.disarm();
+        receive(can);
+        block_for(Duration::from_micros(200));
+
+        let prepared = defmt::unwrap!(can.prepare_transmit(header, &n.to_le_bytes()));
+        let at = can.timestamp_counter().wrapping_add(100 + (n % 7) as u16);
+        critical_section::with(|_| {
+            while (can.timestamp_counter().wrapping_sub(at) as i16) < 0 {}
+            defmt::unwrap!(can.start_transmit(prepared));
+        });
+        by_cpu.add(event(can).timestamp.wrapping_sub(at));
+        receive(can);
+        block_for(Duration::from_micros(200));
+    }
+    defmt::info!("started by the DMA {}, by the CPU {}", by_dma, by_cpu);
+    defmt::assert!(by_dma.max <= 2);
+}
+
+/// A frame called off before its count is not sent, and its element takes the next frame.
+pub fn dma_start_called_off(can: &mut Can, start: &mut impl TimedStart) {
+    for n in 0..100u8 {
+        let header = marked(TxFrameHeader::classic(id()), n);
+        let requests = 1 << start.put_index();
+        let _prepared = defmt::unwrap!(can.prepare_transmit(header, &[0xEE]));
+        let at = can.timestamp_counter().wrapping_add(100);
+        start.arm(at, requests);
+        block_for(Duration::from_micros(40));
+        start.disarm();
+        block_for(Duration::from_micros(400));
+        defmt::assert_eq!(can.tx_pending_count(), 0);
+        defmt::assert!(defmt::unwrap!(can.take_tx_event()).is_none());
+        defmt::unwrap!(can.transmit(marked(header, n ^ 0x80), &[n]));
+        defmt::assert_eq!(event(can).marker, n ^ 0x80);
+        receive(can);
+    }
+}
+
 /// What the interrupt handler reads events with, and the last one it read.
 struct FromInterrupt {
     reader: Option<TxEventReader>,
