@@ -24,6 +24,7 @@ test-all:
     cargo test --features g0,stats
     cargo test --features h7,asynchronous
     cargo test --features g0,asynchronous
+    cargo test --features h7,ttcan
     cargo test --manifest-path hil/common/Cargo.toml
     cargo test --manifest-path hil/host/Cargo.toml
     cargo run --manifest-path tools/gen-pac/Cargo.toml -- --check
@@ -37,6 +38,7 @@ lint:
     cargo clippy --all-targets --features g0 -- -D warnings
     cargo clippy --all-targets --features g4 -- -D warnings
     cargo clippy --all-targets --features h7,stats -- -D warnings
+    cargo clippy --all-targets --features h7,ttcan -- -D warnings
     cargo clippy --target thumbv7em-none-eabihf --features h7,embassy -- -D warnings
     cargo clippy --target thumbv7em-none-eabihf --features h7,embassy,stats -- -D warnings
     cargo clippy --target thumbv7em-none-eabihf --no-default-features --features h7 -- -D warnings
@@ -48,8 +50,8 @@ lint:
 # `--tests` leaves out the tests that need a second node or jumpers, so they are named.
 # Build the firmware crates: the HIL tests of each board and the examples (no board needed)
 mcu:
-    cd hil/b129 && cargo build --locked --tests --test bus --test id_sweep_bus --test single_wire
-    cd hil/b135 && cargo build --locked --tests --test bus --test id_sweep_bus
+    cd hil/b129 && cargo build --locked --tests --test bus --test id_sweep_bus --test single_wire --test ttcan_bus
+    cd hil/b135 && cargo build --locked --tests --test bus --test id_sweep_bus --test ttcan_bus
     cd examples/h7_embassy && cargo build --locked
     cd examples/g0_embassy && cargo build --locked
     cd examples/g0_embassy && cargo build --locked --no-default-features --features b129a

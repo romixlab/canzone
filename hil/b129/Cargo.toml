@@ -72,6 +72,11 @@ name = "single_wire"
 harness = false
 test = false # needs jumpers: `cargo test --test single_wire`, see the file
 
+[[test]]
+name = "ttcan_bus"
+harness = false
+test = false # needs two boards, see hil/run-bus.sh
+
 [dependencies]
 hil-bus-errors = { path = "../bus_errors" }
 hil-common = { path = "../common" }

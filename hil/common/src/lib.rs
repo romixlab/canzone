@@ -2,10 +2,12 @@
 //! from [frame], the receiver checks what arrived with [check]. Plain integers only, so the crate builds for
 //! any target and doesn't depend on canzone.
 //!
+//! [ttcan] is the schedule of the time-triggered bus test (M9).
 //! [block_on_woken] runs a future in a test of either board, [id_sweep] is the sweep over all IDs (Y7).
 #![no_std]
 
 pub mod id_sweep;
+pub mod ttcan;
 
 /// Nominal and data bit rate both boards are configured for (Mbit/s).
 pub const NOMINAL_MBPS: u32 = 1;

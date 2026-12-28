@@ -56,6 +56,7 @@ its relevance for analyzers vs. nodes, and its test coverage.
 | `src/rx_buffer.rs` | Dedicated RX buffers (H7) |
 | `src/ram_errors.rs` | ECC errors of the message RAM from the RAMECC unit (H72x / H73x) and recovery |
 | `src/asynchronous.rs`, `src/embassy.rs` | Async waits, receivers and their wakers, embassy helpers |
+| `src/ttcan.rs` | Time-triggered CAN on FDCAN1 of H7 (`ttcan` feature, experimental), facts in `docs/ttcan.md` |
 | `src/pac/` | Generated registers (full + lite FDCAN, trimmed RCC), message RAM bitfields, address mapping, register-map host tests |
 | `boards/` | HIL test board pinouts and hardware notes (one file per `BnnnR` board number) |
 | `tools/netlist.py` | KiCad netlist inspector used to extract board pinouts |
@@ -68,6 +69,7 @@ its relevance for analyzers vs. nodes, and its test coverage.
 | `hil/bus_errors/` | Error counter and bus-off checks shared by the HIL crates |
 | `hil/bit_timing.rs` | Bit timing checks, included by the `bit_timing` test of each HIL crate |
 | `hil/power.rs` | Sleep and mode change checks, included by the `power` test of each HIL crate |
+| `hil/ttcan.rs` | Report of the time-triggered bus test, included by `ttcan_bus` of B129 and B135; schedule in `hil/common/src/ttcan.rs` |
 | `examples/h7_embassy/` | Separate crate (own `Cargo.lock`, toolchain and `.cargo/config.toml`) for STM32H725IG |
 | `examples/g0_embassy/` | The same for STM32G0B1: NUCLEO-G0B1RE, or B129A with `--no-default-features --features b129a` |
 
@@ -88,6 +90,7 @@ cargo build --target thumbv6m-none-eabi    --features g0          # currently br
 cargo clippy --target thumbv7em-none-eabihf --features h7,embassy
 cargo test --features h7 && cargo test --features g0 && cargo test --features g4
 cargo test --features h7,stats && cargo test --features g0,stats
+cargo test --features h7,ttcan
 cargo test --features h7,asynchronous && cargo test --features g0,asynchronous
 cargo run --manifest-path tools/gen-pac/Cargo.toml -- --check
 

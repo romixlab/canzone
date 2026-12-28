@@ -79,6 +79,11 @@ name = "id_sweep_bus"
 harness = false
 test = false # needs a second node, see hil/run-bus.sh and hil/host
 
+[[test]]
+name = "ttcan_bus"
+harness = false
+test = false # needs two boards, see hil/run-bus.sh
+
 [dependencies]
 hil-bus-errors = { path = "../bus_errors" }
 hil-common = { path = "../common" }
@@ -86,7 +91,7 @@ hil-id-sweep = { path = "../id_sweep" }
 hil-rx-fifo = { path = "../rx_fifo" }
 hil-timestamps = { path = "../timestamps" }
 hil-tx-completion = { path = "../tx_completion" }
-canzone = { path = "../..", features = ["h7", "embassy", "defmt", "stats"] }
+canzone = { path = "../..", features = ["h7", "embassy", "defmt", "stats", "ttcan"] }
 # TIM3 is the timestamp counter of the FDCAN
 embassy-stm32 = { version = "0.6.0", features = ["defmt", "time-driver-tim12", "stm32h725ig", "memory-x", "unstable-pac"] }
 embassy-time = { version = "0.5.1", features = ["defmt", "defmt-timestamp-uptime", "tick-hz-32_768"] }
