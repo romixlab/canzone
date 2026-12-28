@@ -6,6 +6,8 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 ## [Unreleased]
 
+## [0.6.4] - 2026-12-28
+
 ### Added
 
 - `FdCan::start_transmit_at_once` starts a prepared frame without waiting for the controller, for frames on several buses. (X2a)
