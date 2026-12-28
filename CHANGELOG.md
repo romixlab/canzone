@@ -6,6 +6,10 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 ## [Unreleased]
 
+### Added
+
+- Experimental feature `ttcan`: FDCAN1 on H7 leads a time-triggered network as its only time master. (M9)
+
 ## [0.6.7] - 2026-12-29
 
 ### Added

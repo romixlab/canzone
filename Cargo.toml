@@ -41,3 +41,5 @@ asynchronous = ["dep:embassy-sync"]
 embassy = ["asynchronous"]
 # Frame and error counters (`FdCan::count_events`). The firmware links with `-Tcnt.x`.
 stats = ["dep:cnt"]
+# Experimental: time-triggered CAN in the hardware of FDCAN1, `h7` only. Changes without notice.
+ttcan = []

@@ -12,6 +12,8 @@ compile_error!(
 );
 #[cfg(feature = "l5")]
 compile_error!("canzone does not support STM32L5 yet (FEATURES.md P4): use `h7`, `g0` or `g4`");
+#[cfg(all(feature = "ttcan", not(feature = "h7")))]
+compile_error!("the feature `ttcan` needs `h7`: no other supported chip has TTCAN hardware");
 
 pub mod armed_tx;
 pub mod bit_timing;
@@ -42,6 +44,8 @@ pub mod rx_fifo_config;
 pub mod stats;
 pub mod status;
 pub mod timestamp;
+#[cfg(all(feature = "ttcan", feature = "h7"))]
+pub mod ttcan;
 pub mod tx_completion;
 pub mod tx_event;
 pub mod tx_queue_time;

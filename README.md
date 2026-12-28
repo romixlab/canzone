@@ -127,6 +127,7 @@ Complete programs for embassy are in [`examples/h7_embassy`](examples/h7_embassy
 | `defmt` | yes | `defmt::Format` for the public types |
 | `asynchronous` | | Async sending, receiving and mode changes, for any executor |
 | `embassy` | | `asynchronous`, and `configure_pins!` for embassy-stm32 |
+| `ttcan` | | Experimental, `h7` only: time-triggered CAN with FDCAN1 as the time master, see [docs/ttcan.md](docs/ttcan.md) |
 | `stats` | | Frame and error counters per instance, with the [`cnt`](https://github.com/romixlab/cnt) crate |
 
 Interrupts are needed only for async code, the counters and automatic recovery from bus-off. The firmware owns the

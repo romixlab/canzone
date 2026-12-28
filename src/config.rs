@@ -777,7 +777,12 @@ impl FdCan<ConfigMode> {
     #[inline]
     fn leave_init_mode(&mut self) -> Result<(), Error> {
         self.apply_config(self.config)?;
+        self.clear_init()
+    }
 
+    /// Starts the core with the settings in its registers.
+    #[inline]
+    pub(crate) fn clear_init(&mut self) -> Result<(), Error> {
         self.can.cccr().modify(|w| w.set_cce(false));
         self.can.cccr().modify(|w| w.set_init(false));
         crate::util::checked_wait(
