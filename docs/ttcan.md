@@ -4,7 +4,7 @@ In time-triggered CAN (TTCAN, ISO 11898-4), every node sends at fixed times inst
 
 FDCAN1 of the STM32H7 can keep such a schedule in hardware. The feature `ttcan` drives it, and is experimental: the module `canzone::ttcan` changes without notice, and covers only a node that is the sole time master.
 
-This page collects what the manual says about five questions that decide where the hardware is useful. The chapters are those of RM0468 Rev 3 (STM32H72x and H73x), and the errata are those of ES0491 Rev 9. It contains no measurements.
+This page collects what the manual says about five questions that decide where the hardware is useful. The chapters are those of RM0468 Rev 3 (STM32H72x and H73x), and the errata are those of ES0491 Rev 9. The last chapter has the measurements.
 
 ## CAN FD and the reference message
 
@@ -21,7 +21,7 @@ The reference message is a data frame with an identifier of its own (61.4.7). Th
 
 The manual numbers the bits of these bytes from 0 to 7 in the order of the table (Tables 508 and 509), without saying which one is the most significant. The application can add data up to a total of eight bytes, which the hardware takes from TX buffer 0 (61.4.14, 61.6.2).
 
-The manual does not say whether the reference message itself can be a CAN FD frame. The register that selects its additional data (61.6.2) does not mention the format bit or bit rate switching.
+The manual does not say whether the reference message itself can be a CAN FD frame. In the test below it was a classic frame, in a network whose other frames were CAN FD frames with bit rate switching. The register that selects its additional data (61.6.2) does not mention the format bit or bit rate switching.
 
 ## The time unit
 
@@ -75,3 +75,20 @@ A hardware node can supervise it. An `Rx_Trigger` checks whether the expected fr
 In strictly time-triggered operation, the time master cannot leave out single reference messages, because it can announce a gap only in the event-synchronized mode (61.4.10). It stops when it enters configuration mode. After the start, the first reference message begins the synchronization, and the second one enables all other frames (61.4.9).
 
 When reference messages are missing, the watch trigger stops all bus traffic of a hardware node, including acknowledges. The node stays silent until its software stops and starts it (61.4.13).
+
+## Ordinary frames
+
+A TX FIFO or TX queue is not available in levels 1 and 2 (61.4.14). Each frame waits in a dedicated TX buffer for a time window that belongs to this buffer. A frame that must go out at once, such as an emergency stop, therefore waits for its next window. A bus that also carries such frames is better off with a schedule in software.
+
+## Measured
+
+`hil/run-bus.sh ttcan` was run once, on 29 Dec 2026. The STM32H725 led the network in level 2 with cycles of 5 ms, and an STM32G0B1 without TTCAN hardware followed. Its software polled the timestamp counter. Each node sent one frame per cycle, at 1 Mbit/s with bit rate switching, and nothing else was on the bus. All times are in steps of 1 µs, as received by the other node.
+
+| What | Result in 12,000 cycles |
+|---|---|
+| Reference message to reference message | 4999 to 5001 µs |
+| Frame of the STM32H725, time mark 1000 | 1001 to 1002 µs after the reference message |
+| Frame of the STM32G0B1 | 2633 to 2644 µs after the reference message |
+| Missed or extra frames | 0 |
+
+The STM32H725 was then stopped five times for 100 ms. The STM32G0B1 sent nothing meanwhile, and sent again in the first cycle after each stop. The STM32H725 sent its own frame again in the second cycle, about 11 ms after its start.
