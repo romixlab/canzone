@@ -109,6 +109,7 @@ pub fn bit_errors_count_up(can: Config) {
         defmt::assert!(!status.last_error.is_error(), "arbitration phase is fine");
         defmt::assert_eq!(status.error_warning, attempt >= 12);
         defmt::assert_eq!(status.error_passive, attempt >= 16);
+        defmt::assert_eq!(can.is_error_passive(), attempt >= 16);
         defmt::assert!(!status.bus_off);
         let flags = can.take_interrupt_flags(Interrupts::ERRORS);
         defmt::assert!(flags.contains(Interrupts::PROTOCOL_ERROR_DATA));
