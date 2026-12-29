@@ -88,7 +88,7 @@ pub use status::{
     Activity, BusOffState, ErrorCounters, ErrorState, LastErrorCode, ProtocolStatus, StatusReader,
 };
 pub use timestamp::TimestampExtender;
-pub use tx_completion::{TxOutcome, TxRequest};
+pub use tx_completion::{TxOutcome, TxPending, TxRequest};
 pub use tx_event::{TxEvent, TxEventReader};
 pub use tx_queue_time::TxQueueTimes;
 pub use tx_rx::{RxFrameHeader, TxFrameHeader};
