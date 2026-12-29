@@ -188,11 +188,21 @@ impl StatusReader {
 
     /// See [FdCan::is_bus_off].
     pub fn is_bus_off(&self) -> bool {
+        self.peek().bo()
+    }
+
+    /// See [FdCan::is_error_passive].
+    pub fn is_error_passive(&self) -> bool {
+        self.peek().ep()
+    }
+
+    /// Reads PSR and keeps the fields that this resets for [Self::protocol_status].
+    fn peek(&self) -> Psr {
         let psr = self.instance.regs().psr().read();
         if psr.0 & PSR_RESET_ON_READ != crate::interrupt::PSR_NOTHING_LATCHED {
             crate::interrupt::state(self.instance).latch_psr(psr.0);
         }
-        psr.bo()
+        psr
     }
 }
 
@@ -221,6 +231,14 @@ impl<M> FdCan<M> {
     #[inline]
     pub fn is_bus_off(&self) -> bool {
         self.status_reader().is_bus_off()
+    }
+
+    /// Whether an error counter reached 128 (PSR.EP). A node whose frames nobody acknowledges gets there after 16
+    /// attempts, one that only loses the arbitration does not. Doesn't consume the error codes of
+    /// [Self::protocol_status].
+    #[inline]
+    pub fn is_error_passive(&self) -> bool {
+        self.status_reader().is_error_passive()
     }
 }
 

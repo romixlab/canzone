@@ -6,6 +6,10 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 ## [Unreleased]
 
+### Added
+
+- `is_error_passive` of `FdCan` and `StatusReader`: tells a node nobody acknowledges from one that waits. (E2)
+
 ## [0.6.10] - 2026-12-29
 
 ### Changed
