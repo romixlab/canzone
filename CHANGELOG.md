@@ -6,6 +6,8 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 ## [Unreleased]
 
+## [0.6.10] - 2026-12-29
+
 ### Changed
 
 - The driver's statics start as zeros: 1.6 KB less flash, and a linker script can put them into fast memory. (X4)
