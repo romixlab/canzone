@@ -192,7 +192,7 @@ impl<M: Transmit> FdCan<M> {
         if self.config.layout.tx_buffers_len == 0 {
             return false;
         }
-        self.requested() & self.tx_fifo_elements() != 0
+        self.tx_pending().buffers() & self.tx_fifo_elements() != 0
     }
 
     /// The elements of the TX FIFO, one bit each.
@@ -342,7 +342,7 @@ impl<M: Transmit> FdCan<M> {
     pub fn tx_fifo_is_empty(&self) -> bool {
         let elements = self.tx_fifo_elements();
         // The requests first: one that ends in between has left the free level too.
-        self.requested() & elements == 0
+        self.tx_pending().buffers() & elements == 0
             && u32::from(self.can.txfqs().read().tffl()) == elements.count_ones()
     }
 
@@ -351,27 +351,25 @@ impl<M: Transmit> FdCan<M> {
     /// [FdCan::tx_fifo_free_level] can't tell it after a cancellation: cancelling an element that is not the next one
     /// to send leaves the free level unchanged (RM0444, "Tx FIFO").
     pub fn tx_pending_count(&self) -> u32 {
-        self.requested().count_ones()
+        self.tx_pending().count()
+    }
+
+    /// Which requests have not ended, by one look at the registers.
+    pub fn tx_pending(&self) -> crate::TxPending<'_> {
+        crate::TxPending::read(self.can, self.instance)
     }
 
     /// Requests cancellation of every pending transmission without waiting, and returns how many were pending, those
     /// requested a moment ago too. A frame already on the bus still completes (TXBTO) or fails (TXBCF). Each
     /// [TxRequest] tells its outcome; see [FdCan::abort_blocking] to cancel one frame and wait.
     pub fn cancel_pending(&mut self) -> u32 {
-        let requested = self.requested();
+        let requested = self.tx_pending().buffers();
         if requested != 0 {
             self.can
                 .txbcr()
                 .write_value(crate::pac::fdcan::regs::Txbcr(requested));
         }
         requested.count_ones()
-    }
-
-    /// The TX buffers with a request, one bit each. A request stays in TXBAR until the controller has scanned it, then
-    /// it is in TXBRP: TXBAR is read first, so one that moves in between is seen.
-    fn requested(&self) -> u32 {
-        let added = self.can.txbar().read().0;
-        added | self.can.txbrp().read().0
     }
 }
 

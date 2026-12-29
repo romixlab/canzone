@@ -17,6 +17,8 @@
 //! and call [FdCan::abort] or [FdCan::abort_blocking]: this clears the request as the erratum asks, and the frame
 //! can be requested again.
 
+use core::marker::PhantomData;
+
 use crate::atomic::{AtomicU32, Ordering};
 use crate::fdcan::Transmit;
 use crate::message_ram_layout::TxBufferIdx;
@@ -525,6 +527,64 @@ pub struct TxRequest {
     generation: u32,
 }
 
+/// The requests that were pending at one look at the registers, from [FdCan::tx_pending].
+///
+/// It answers for all requests, where [TxRequest::outcome] reads up to five registers for each. No request can be made
+/// while it is held.
+#[derive(Debug)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct TxPending<'a> {
+    instance: FdCanInstance,
+    /// TXBAR: the controller may not have looked at them yet
+    added: u32,
+    /// TXBRP
+    pending: u32,
+    _can: PhantomData<&'a ()>,
+}
+
+impl TxPending<'_> {
+    /// A request stays in TXBAR until the controller has scanned it, then it is in TXBRP: TXBAR is read first, so one that
+    /// moves in between is seen.
+    pub(crate) fn read(can: Fdcan, instance: FdCanInstance) -> Self {
+        let added = can.txbar().read().0;
+        Self {
+            instance,
+            added,
+            pending: can.txbrp().read().0,
+            _can: PhantomData,
+        }
+    }
+
+    /// The TX buffers with a request, one bit each.
+    pub(crate) const fn buffers(&self) -> u32 {
+        self.added | self.pending
+    }
+
+    /// How many there were, in the FIFO and in dedicated buffers, with the one on the bus.
+    pub const fn count(&self) -> u32 {
+        self.buffers().count_ones()
+    }
+
+    /// Whether `request` was one of them. False when it had ended, and for a request of another controller. Then
+    /// [TxRequest::outcome] tells more.
+    pub fn contains(&self, request: &TxRequest) -> bool {
+        let mask = 1u32 << request.buffer.idx();
+        if request.buffer.instance != self.instance || self.buffers() & mask == 0 {
+            return false;
+        }
+        let Ok(slot) = slot(request.buffer) else {
+            return false;
+        };
+        if Slot(slot.load(Ordering::Acquire)).generation() != request.generation {
+            return false;
+        }
+        if self.pending & mask != 0 {
+            seen_pending(slot);
+        }
+        true
+    }
+}
+
 impl TxRequest {
     /// The TX buffer or FIFO element that holds the frame.
     pub const fn buffer(&self) -> TxBufferIdx {
@@ -823,6 +883,43 @@ mod tests {
                 Ok(Some(TxOutcome::Sent))
             );
         }
+    }
+
+    #[test]
+    fn one_look_tells_which_requests_are_pending() {
+        let _alone = alone();
+        let mut block = [0; 0x400 / 4];
+        let can = registers(&mut block);
+        let instance = FdCanInstance::FdCan1;
+        on_config_mode(can, instance);
+        let [sent, on_bus, added] = [0, 1, 2].map(|idx| buffer(instance, idx));
+        let sent = request_at_once(can, sent).unwrap();
+        let on_bus = request_at_once(can, on_bus).unwrap();
+        can.txbar().write_value(Txbar(0b011));
+        core_takes(can);
+        core_ends(can, 0, true, false);
+        let added = request_at_once(can, added).unwrap();
+
+        let pending = TxPending::read(can, instance);
+        assert_eq!(pending.count(), 2);
+        assert!(!pending.contains(&sent), "it ended");
+        assert!(pending.contains(&on_bus) && pending.contains(&added));
+        let state = |request: &TxRequest| {
+            Slot(slot(request.buffer).unwrap().load(Ordering::Acquire)).state()
+        };
+        assert_eq!(
+            state(&on_bus),
+            State::Pending,
+            "its bits are its own from now on"
+        );
+        assert_eq!(state(&added), State::Requested, "only in TXBAR");
+
+        // a later request of the same buffer is another one
+        core_ends(can, 1, true, false);
+        let again = request_at_once(can, on_bus.buffer).unwrap();
+        let pending = TxPending::read(can, instance);
+        assert!(pending.contains(&again) && !pending.contains(&on_bus));
+        on_config_mode(can, instance);
     }
 
     const PENDING: Seen = Seen {
