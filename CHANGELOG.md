@@ -6,6 +6,8 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 ## [Unreleased]
 
+## [0.6.9] - 2026-12-29
+
 ### Added
 
 - `FdCan::tx_pending` tells which `TxRequest`s have not ended, by one look at the registers. (X4)
