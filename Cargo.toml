@@ -10,12 +10,9 @@ repository = "https://github.com/romixlab/canzone"
 static_cell = "2.1"
 cortex-m = { version = "0.7.7", optional = true }
 bitfield-struct = "0.13"
-# Atomics shared with the interrupt handler. Native on Armv7-M; Armv6-M (G0) needs its `critical-section`
-# feature, like static_cell.
-portable-atomic = { version = "1.15", default-features = false }
 # Driver counters. Not renamed: its macros refer to `cnt`.
 cnt = { version = "0.5.1", optional = true }
-# Taking a frame out of an RX FIFO in overwrite mode, and counting on Armv6-M (G0), where `cnt` has no atomic add
+# Taking a frame out of an RX FIFO in overwrite mode, and on Armv6-M (G0) each change of an atomic (`src/atomic.rs`)
 critical-section = "1.2"
 embassy-sync = { version = "0.8", optional = true }
 defmt = { version = "1.1", optional = true }

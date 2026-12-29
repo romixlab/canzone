@@ -56,6 +56,7 @@
 //! **Not cancel-safe:** they own the driver, so dropping the future loses it, half-way between two modes. End the wait
 //! with `give_up`.
 
+use crate::atomic::{AtomicU8, Ordering};
 use crate::config::ClockDivider;
 #[cfg(feature = "asynchronous")]
 use crate::fdcan::PoweredDownMode;
@@ -68,7 +69,6 @@ use core::marker::PhantomData;
 use core::pin::{Pin, pin};
 #[cfg(feature = "asynchronous")]
 use core::task::Poll;
-use portable_atomic::{AtomicU8, Ordering};
 
 /// The instance sleeps and returns to mode `M` with [FdCan::wake]. See [crate::power].
 pub struct SleepMode<M>(PhantomData<M>);

@@ -11,6 +11,12 @@ All notable changes to this crate are recorded here, newest first. The format fo
 - Experimental feature `ttcan`: FDCAN1 on H7 leads a time-triggered network as its only time master. (M9)
 - `hil/run-bus.sh ttcan` measures a time-triggered network of B135B and B129A. (M9)
 
+### Changed
+
+- On the G0, atomic loads and stores take no critical section, and aligned frame data is copied by whole words. (X2, Y1)
+- `transmit` and `start_transmit` read fewer registers after the request. (X2)
+- The crate doesn't depend on `portable-atomic` any more. (I1)
+
 ## [0.6.7] - 2026-12-29
 
 ### Added

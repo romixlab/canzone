@@ -1,3 +1,5 @@
+#[cfg(feature = "h7")]
+use crate::atomic::{AtomicU32, Ordering};
 use crate::pac::common::{RW, Reg};
 use crate::pac::message_ram::{
     BitRateSwitch, EventFIFOControl, Rtr, TimeStampCaptureEnable, TxBufferElementT0,
@@ -7,8 +9,6 @@ use crate::pac::message_ram::{RxElementR0, RxElementR1, dlc_to_len};
 use crate::tx_rx::{Dlc, TxFrameHeader};
 use crate::{Error, FdCan, FdCanInstance};
 use core::ops::Range;
-#[cfg(feature = "h7")]
-use portable_atomic::{AtomicU32, Ordering};
 
 /// Message RAM layout containing location and sizes of various buffers.
 ///

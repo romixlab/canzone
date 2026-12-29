@@ -32,6 +32,7 @@
 //! [FdCan::wait_interrupts] and the bus-off waits share one more waker per instance: only one of them can wait at a
 //! time, which `&mut self` already guarantees. They don't disturb the receivers.
 
+use crate::atomic::{AtomicU32, Ordering};
 use crate::fdcan::{FdCan, FdCanInstance, Receive};
 use crate::interrupt::Interrupts;
 use crate::message_ram_layout::{RxFifo, read_rx_fifo_element};
@@ -41,7 +42,6 @@ use core::future::poll_fn;
 use core::task::Poll;
 use embassy_sync::blocking_mutex::raw::{CriticalSectionRawMutex, RawMutex};
 use embassy_sync::waitqueue::AtomicWaker;
-use portable_atomic::{AtomicU32, Ordering};
 
 /// The tasks waiting for received frames of one instance.
 struct RxWakers {

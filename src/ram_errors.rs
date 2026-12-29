@@ -45,9 +45,9 @@
 //! * The option byte CPUFREQ_BOOST switches ECC off for the TCM RAMs (RM0468 Rev 3 p. 140), or for all RAMs (p. 144):
 //!   the manual says both. Don't rely on this module with the boost on.
 
+use crate::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use crate::message_ram_layout::{CLAIMS, Claims};
 use crate::{ConfigMode, Error, FdCan, FdCanInstance};
-use portable_atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 /// Monitor 3 of the RAMECC unit in the D2 domain, the one of the FDCAN RAM: unit at 0x4802_3000, monitor at 0x60
 /// (RM0468 Rev 3, memory map and Table 11 p. 146).

@@ -16,6 +16,7 @@ compile_error!("canzone does not support STM32L5 yet (FEATURES.md P4): use `h7`,
 compile_error!("the feature `ttcan` needs `h7`: no other supported chip has TTCAN hardware");
 
 pub mod armed_tx;
+mod atomic;
 pub mod bit_timing;
 pub mod config;
 #[cfg(feature = "h7")]

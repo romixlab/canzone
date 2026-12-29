@@ -62,11 +62,11 @@ mod compiled_out {
 
 #[cfg(feature = "stats")]
 mod counting {
+    use crate::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
     use crate::pac::fdcan::Fdcan;
     use crate::pac::fdcan::regs::Psr;
     use crate::{FdCan, FdCanInstance, Interrupts};
     use cnt::Counters;
-    use portable_atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
 
     /// What the driver counts per instance. See [FdCan::count_events].
     ///

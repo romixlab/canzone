@@ -1,4 +1,5 @@
 use crate::PoweredDownMode;
+use crate::atomic::Ordering;
 use crate::fdcan::{
     BusMonitoringMode, Error, ExternalLoopbackMode, NormalOperationMode, RestrictedOperationMode,
     TestMode,
@@ -10,7 +11,6 @@ use crate::message_ram_layout::MessageRamLayout;
 use crate::message_ram_layout::RxFifo;
 use crate::pac::fdcan::regs::Tscc;
 use crate::rx_fifo_config::RxFifoConfig;
-use portable_atomic::Ordering;
 
 /// Why a [NominalBitTiming] or [DataBitTiming] was rejected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

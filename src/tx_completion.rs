@@ -17,6 +17,7 @@
 //! and call [FdCan::abort] or [FdCan::abort_blocking]: this clears the request as the erratum asks, and the frame
 //! can be requested again.
 
+use crate::atomic::{AtomicU32, Ordering};
 use crate::fdcan::Transmit;
 use crate::message_ram_layout::TxBufferIdx;
 use crate::pac::fdcan::Fdcan;
@@ -24,7 +25,6 @@ use crate::pac::fdcan::regs::{Txbar, Txbcr};
 use crate::pac::variant::TX_BUFFERS_ALL;
 use crate::util::checked_wait;
 use crate::{Error, FdCan, FdCanInstance, TxFrameHeader};
-use portable_atomic::{AtomicU32, Ordering};
 
 #[cfg(feature = "asynchronous")]
 use crate::Interrupts;
@@ -389,13 +389,26 @@ pub(crate) fn request(can: Fdcan, buffer: TxBufferIdx) -> Result<TxRequest, Erro
     let mask = 1u32 << buffer.idx();
     // Until the request shows in TXBRP, the bits of the one before it are in the way. A stopped core takes none.
     for _ in 0..SETTLE_READS {
-        let is_taken = can.txbrp().read().0 & mask != 0 || can.txbar().read().0 & mask == 0;
-        if is_taken || can.cccr().read().init() {
+        if can.txbrp().read().0 & mask != 0 {
+            seen_pending(slot(buffer)?);
+            return Ok(request);
+        }
+        if can.txbar().read().0 & mask == 0 || can.cccr().read().init() {
             break;
         }
     }
     refresh(can, buffer)?;
     Ok(request)
+}
+
+/// The request that was just written to TXBAR shows in TXBRP: [refresh] without another look at the registers.
+fn seen_pending(slot: &AtomicU32) {
+    let old = Slot(slot.load(Ordering::Acquire));
+    if old.state() == State::Requested {
+        let new = old.with_state(State::Pending);
+        // Fails if an interrupt handler was faster: it knows more.
+        _ = slot.compare_exchange(old.0, new.0, Ordering::AcqRel, Ordering::Acquire);
+    }
 }
 
 /// [request] without a look at what the controller made of it. The state stays `Requested` until somebody asks, and
@@ -865,6 +878,18 @@ mod tests {
         };
         assert_eq!(settle_on(Requested, &[waiting]), Requested);
         assert_eq!(settle_on(Requested, &[waiting, PENDING]), Requested);
+    }
+
+    #[test]
+    fn a_request_seen_pending_keeps_what_an_interrupt_found() {
+        let requested = Slot::new(7, TxOutcome::NotSent, State::Requested);
+        let ended = requested.with_state(State::Finished(TxOutcome::Sent));
+        let pending = requested.with_state(State::Pending);
+        for (before, after) in [(requested, pending), (pending, pending), (ended, ended)] {
+            let slot = AtomicU32::new(before.0);
+            seen_pending(&slot);
+            assert_eq!(Slot(slot.load(Ordering::Acquire)), after);
+        }
     }
 
     #[test]

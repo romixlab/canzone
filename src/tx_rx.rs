@@ -103,6 +103,13 @@ pub(crate) fn fill_data(words: &mut [u32], header: &TxFrameHeader, data: &[u8]) 
     if header.remote {
         return;
     }
+    #[cfg(feature = "g0")]
+    if let Some((whole, rest)) = aligned(data) {
+        for (from, word) in whole.iter().zip(words.iter_mut()) {
+            write_word(word, from.to_ne_bytes());
+        }
+        return fill_rest(words.get_mut(whole.len()), rest);
+    }
     // Whole words first: a copy of a length that is known only at run time is a call for each word.
     let (whole, rest) = data.as_chunks::<4>();
     let mut words = words.iter_mut();
@@ -110,7 +117,21 @@ pub(crate) fn fill_data(words: &mut [u32], header: &TxFrameHeader, data: &[u8]) 
     for (bytes, word) in whole.iter().zip(words.by_ref()) {
         write_word(word, *bytes);
     }
-    if let (false, Some(word)) = (rest.is_empty(), words.next()) {
+    fill_rest(words.next(), rest);
+}
+
+/// `data` as whole words and up to 3 bytes behind them, `None` when it doesn't start at a word. A Cortex-M0+ can't load a
+/// word from another address, and puts each one together from 4 loads.
+#[cfg(feature = "g0")]
+fn aligned(data: &[u8]) -> Option<(&[u32], &[u8])> {
+    // SAFETY: every pattern of bits is a `u32`
+    let (before, whole, rest) = unsafe { data.align_to::<u32>() };
+    (before.is_empty() && rest.len() < 4).then_some((whole, rest))
+}
+
+/// The last word of a frame whose length is no multiple of 4.
+fn fill_rest(word: Option<&mut u32>, rest: &[u8]) {
+    if let (false, Some(word)) = (rest.is_empty(), word) {
         let mut bytes = [0; 4];
         bytes[..rest.len()].copy_from_slice(rest);
         write_word(word, bytes);
@@ -126,13 +147,27 @@ fn write_word(word: &mut u32, bytes: [u8; 4]) {
 
 /// Copies the data words of an element into `data`, the last one in part. `word` reads the word of an index.
 pub(crate) fn read_data(data: &mut [u8], word: impl Fn(usize) -> u32) {
+    #[cfg(feature = "g0")]
+    if aligned(data).is_some() {
+        // SAFETY: every pattern of bits is a `u32`, and every `u32` is 4 bytes
+        let (_, whole, rest) = unsafe { data.align_to_mut::<u32>() };
+        for (i, to) in whole.iter_mut().enumerate() {
+            *to = word(i).to_le();
+        }
+        return read_rest(rest, || word(whole.len()));
+    }
     let (whole, rest) = data.as_chunks_mut::<4>();
     let len = whole.len();
     for (i, bytes) in whole.iter_mut().enumerate() {
         *bytes = word(i).to_le_bytes();
     }
+    read_rest(rest, || word(len));
+}
+
+/// The bytes behind the last whole word of a frame.
+fn read_rest(rest: &mut [u8], word: impl FnOnce() -> u32) {
     if !rest.is_empty() {
-        let last = word(len).to_le_bytes();
+        let last = word().to_le_bytes();
         rest.copy_from_slice(&last[..rest.len()]);
     }
 }
@@ -617,8 +652,17 @@ mod tests {
     #[test]
     fn every_length_copies_there_and_back() {
         let header = TxFrameHeader::fd_brs(crate::Id::Standard(StandardId::ZERO));
-        let sent: [u8; 64] = core::array::from_fn(|i| i as u8 ^ 0xA5);
-        for len in 0..=64usize {
+        /// Starts at a word, so that each address in a word is tried.
+        #[repr(align(4))]
+        struct Aligned([u8; 68]);
+
+        let mut bytes = Aligned([0; 68]);
+        let mut read_into = Aligned([0; 68]);
+        for (len, offset) in (0..=64usize).flat_map(|len| (0..4).map(move |offset| (len, offset))) {
+            let sent = &mut bytes.0[offset..][..64];
+            for (i, byte) in sent.iter_mut().enumerate() {
+                *byte = i as u8 ^ 0xA5;
+            }
             let mut words = [u32::MAX; 16];
             fill_data(&mut words, &header, &sent[..len]);
             assert!(
@@ -629,7 +673,8 @@ mod tests {
             if let (Some(last), 1..) = (len.checked_sub(1), len % 4) {
                 assert_eq!(words[last / 4] >> (8 * (len % 4)), 0, "padded with zeros");
             }
-            let mut read = [0xEE; 64];
+            let read = &mut read_into.0[offset..][..64];
+            read.fill(0xEE);
             read_data(&mut read[..len], |i| words[i]);
             assert_eq!(read[..len], sent[..len]);
             assert!(read[len..].iter().all(|byte| *byte == 0xEE));

@@ -6,11 +6,11 @@
 //! from both handlers. It clears only the flags it handles and latches them per instance, so
 //! [FdCan::take_interrupt_flags] and the async waits still see them.
 
+use crate::atomic::{AtomicBool, AtomicU32, Ordering};
 use crate::fdcan::FdCan;
 use crate::pac::fdcan::Fdcan;
 use crate::pac::fdcan::regs::{Ie, Ile, Ils, Ir, Txbcie, Txbtie};
 use crate::{FdCanInstance, RxFifo};
-use portable_atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// One of the two FDCAN interrupt lines of an instance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

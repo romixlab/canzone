@@ -8,12 +8,12 @@
 //! Rev 3, "Tx FIFO"), so the next frame that goes into the FIFO takes the same one. The start of the prepared frame
 //! then fails with [Error::PreparedTxTaken] and sends nothing.
 
+use crate::atomic::{AtomicBool, AtomicU32, Ordering};
 use crate::fdcan::Transmit;
 use crate::message_ram_layout::TxBufferIdx;
 use crate::tx_completion::{self, TxRequest};
 use crate::tx_rx::fill_data;
 use crate::{Error, FdCan, FdCanInstance, TxFrameHeader};
-use portable_atomic::{AtomicBool, AtomicU32, Ordering};
 
 /// Counts what each instance wrote into its TX FIFO, and what erased it. A prepared frame is in its element while the
 /// count stays the same.
