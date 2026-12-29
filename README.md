@@ -118,6 +118,17 @@ needs `portable-atomic` with its `critical-section` feature in the firmware. All
 Complete programs for embassy are in [`examples/h7_embassy`](examples/h7_embassy) and
 [`examples/g0_embassy`](examples/g0_embassy). The `loopback` ones need nothing but the board.
 
+### Fast memory on an STM32H7
+
+The driver's `static`s start as zeros. In a firmware whose RAM is the AXI SRAM, a linker script can move them into the DTCM, which has no wait states. Zero that memory before the first use of the driver:
+
+```text
+.dtcm (NOLOAD) : ALIGN(4)
+{
+  *(.bss._R*7canzone*);
+} > DTCM
+```
+
 ## Features
 
 | Feature | Default | What it adds |

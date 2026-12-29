@@ -61,22 +61,23 @@ impl TxOutcome {
         matches!(self, Self::Sent | Self::SentDespiteCancellation)
     }
 
+    /// `Dropped` is 0, so that a buffer without a request is, see [Slot::UNUSED].
     const fn code(self) -> u32 {
         match self {
-            Self::Sent => 0,
-            Self::SentDespiteCancellation => 1,
-            Self::NotSent => 2,
-            Self::Dropped => 3,
+            Self::Dropped => 0,
+            Self::Sent => 1,
+            Self::SentDespiteCancellation => 2,
+            Self::NotSent => 3,
         }
     }
 
     /// Uses the two lowest bits of `code`.
     const fn from_code(code: u32) -> Self {
         match code & 0b11 {
-            0 => Self::Sent,
-            1 => Self::SentDespiteCancellation,
-            2 => Self::NotSent,
-            _ => Self::Dropped,
+            0 => Self::Dropped,
+            1 => Self::Sent,
+            2 => Self::SentDespiteCancellation,
+            _ => Self::NotSent,
         }
     }
 }
@@ -103,8 +104,12 @@ impl Slot {
     const PREVIOUS_SHIFT: u32 = 3;
     const GENERATION_SHIFT: u32 = 5;
     const GENERATION_MASK: u32 = u32::MAX >> Self::GENERATION_SHIFT;
-    /// No request yet.
-    const UNUSED: Self = Self::new(0, TxOutcome::Dropped, State::Finished(TxOutcome::Dropped));
+    /// No request yet. All zeros, so that the static takes no flash and any memory that is zeroed can hold it.
+    const UNUSED: Self = {
+        let unused = Self::new(0, TxOutcome::Dropped, State::Finished(TxOutcome::Dropped));
+        assert!(unused.0 == 0, "the static would need its values from flash");
+        unused
+    };
 
     const fn new(generation: u32, previous: TxOutcome, state: State) -> Self {
         let state = match state {

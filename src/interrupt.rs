@@ -329,7 +329,8 @@ pub(crate) const fn merge_psr(newer: u32, older: u32) -> u32 {
 pub(crate) struct State {
     /// IR flags cleared by [on_interrupt] and not yet taken.
     events: AtomicU32,
-    /// Reset-on-read PSR fields seen by reads that didn't hand them to the user.
+    /// Reset-on-read PSR fields seen by reads that didn't hand them to the user, with the bits of [PSR_NOTHING_LATCHED]
+    /// inverted: the static starts as zeros, so it takes no flash and any memory that is zeroed can hold it.
     psr: AtomicU32,
     pub(crate) automatic_bus_off_recovery: AtomicBool,
     #[cfg(feature = "asynchronous")]
@@ -340,7 +341,7 @@ impl State {
     pub(crate) const fn new() -> Self {
         Self {
             events: AtomicU32::new(0),
-            psr: AtomicU32::new(PSR_NOTHING_LATCHED),
+            psr: AtomicU32::new(0),
             automatic_bus_off_recovery: AtomicBool::new(false),
             #[cfg(feature = "asynchronous")]
             waker: embassy_sync::waitqueue::AtomicWaker::new(),
@@ -362,7 +363,7 @@ impl State {
         let mut older = self.psr.load(Ordering::Acquire);
         while let Err(changed) = self.psr.compare_exchange(
             older,
-            merge_psr(newer, older),
+            merge_psr(newer, older ^ PSR_NOTHING_LATCHED) ^ PSR_NOTHING_LATCHED,
             Ordering::AcqRel,
             Ordering::Acquire,
         ) {
@@ -372,7 +373,8 @@ impl State {
 
     /// Merges a fresh PSR read with everything latched since the last call and resets the latch.
     pub(crate) fn take_psr(&self, psr: u32) -> u32 {
-        merge_psr(psr, self.psr.swap(PSR_NOTHING_LATCHED, Ordering::AcqRel))
+        let latched = self.psr.swap(0, Ordering::AcqRel) ^ PSR_NOTHING_LATCHED;
+        merge_psr(psr, latched)
     }
 }
 
