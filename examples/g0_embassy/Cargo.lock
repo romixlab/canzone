@@ -104,7 +104,6 @@ dependencies = [
  "defmt 1.2.0",
  "embassy-sync",
  "exact_units",
- "portable-atomic",
  "static_cell",
 ]
 

@@ -9,21 +9,17 @@
 
 pub(crate) use core::sync::atomic::Ordering;
 
+/// Only loaded and stored.
+#[cfg(feature = "stats")]
+pub(crate) use core::sync::atomic::AtomicPtr;
 #[cfg(target_has_atomic = "32")]
-pub(crate) use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicU32};
-
+pub(crate) use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32};
 #[cfg(not(target_has_atomic = "32"))]
-pub(crate) use {
-    core::sync::atomic::AtomicPtr,
-    without_swap::{AtomicBool, AtomicU8, AtomicU32},
-};
+pub(crate) use without_swap::{AtomicBool, AtomicU8, AtomicU32};
 
 /// Built for the host tests too.
 #[cfg(any(test, not(target_has_atomic = "32")))]
-#[cfg_attr(
-    test,
-    allow(dead_code, reason = "the driver uses the atomics of the host")
-)]
+#[allow(dead_code, reason = "some calls are of features that are off")]
 mod without_swap {
     use super::Ordering;
 
@@ -95,24 +91,6 @@ mod without_swap {
             let old = self.change(|old| if old == current { new } else { old });
             if old == current { Ok(old) } else { Err(old) }
         }
-
-        /// `new` runs in the critical section: keep it short.
-        #[inline]
-        pub(crate) fn fetch_update(
-            &self,
-            _: Ordering,
-            _: Ordering,
-            new: impl FnOnce(u32) -> Option<u32>,
-        ) -> Result<u32, u32> {
-            let mut is_changed = true;
-            let old = self.change(|old| {
-                new(old).unwrap_or_else(|| {
-                    is_changed = false;
-                    old
-                })
-            });
-            if is_changed { Ok(old) } else { Err(old) }
-        }
     }
 }
 
@@ -143,11 +121,6 @@ mod tests {
         assert_eq!(word.compare_exchange(4, 9, AcqRel, Acquire), Err(5));
         assert_eq!(word.compare_exchange(5, 5, AcqRel, Acquire), Ok(5));
         assert_eq!(word.compare_exchange(5, 6, AcqRel, Acquire), Ok(5));
-        assert_eq!(word.fetch_update(AcqRel, Acquire, |_| None), Err(6));
-        assert_eq!(
-            word.fetch_update(AcqRel, Acquire, |old| Some(old + 1)),
-            Ok(6)
-        );
-        assert_eq!(word.load(Relaxed), 7);
+        assert_eq!(word.load(Relaxed), 6);
     }
 }

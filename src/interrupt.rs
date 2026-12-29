@@ -359,11 +359,15 @@ impl State {
     /// Keeps the reset-on-read fields of a PSR read for the next [Self::take_psr].
     pub(crate) fn latch_psr(&self, psr: u32) {
         let newer = psr & PSR_RESET_ON_READ;
-        _ = self
-            .psr
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |older| {
-                Some(merge_psr(newer, older))
-            });
+        let mut older = self.psr.load(Ordering::Acquire);
+        while let Err(changed) = self.psr.compare_exchange(
+            older,
+            merge_psr(newer, older),
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            older = changed;
+        }
     }
 
     /// Merges a fresh PSR read with everything latched since the last call and resets the latch.
