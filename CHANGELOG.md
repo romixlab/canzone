@@ -6,6 +6,8 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 ## [Unreleased]
 
+## [0.6.12] - 2026-12-31
+
 ### Changed
 
 - The transmit pause is on by default: a busy node lets frames with higher IDs through. `set_transmit_pause(false)` turns it off. (X7)

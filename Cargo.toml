@@ -1,6 +1,6 @@
 [package]
 name = "canzone"
-version = "0.6.11"
+version = "0.6.12"
 edition = "2024"
 description = "Driver for the Bosch M_CAN / ST FDCAN controller, blocking and async"
 license = "MIT OR Apache-2.0"
