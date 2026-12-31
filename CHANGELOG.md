@@ -12,7 +12,7 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 ### Changed
 
-- A G0 or G4 firmware with `default-features = false` enables `tx-outcomes` to keep `TxOutcome` and cancelling by request. (X4)
+- **Breaking:** a G0 or G4 firmware with `default-features = false` enables `tx-outcomes` to keep `TxOutcome` and cancelling by request. (X4)
 
 ## [0.6.12] - 2026-12-31
 
