@@ -497,22 +497,24 @@ pub struct FdCanConfig {
     ///
     /// Automatic retransmission is enabled by default.
     pub automatic_retransmit: bool,
-    /// Enabled or disables the pausing between transmissions
+    /// Enables or disables the transmit pause: after a frame it sent, the node waits two bit times before the next one.
     ///
-    /// This feature looses up burst transmissions coming from a single node and it protects against
-    /// "babbling idiot" scenarios where the application program erroneously requests too many
-    /// transmissions.
+    /// Without it a node with many frames to send wins every arbitration against a higher ID, and the other node waits
+    /// until all of them are sent. The pause costs about 0.5 % of the node's own throughput.
+    ///
+    /// Enabled by default, unlike in the core.
     pub transmit_pause: bool,
     /// Start value of the message RAM watchdog (RWD.WDC), in periods of `fdcan_pclk`; 0 turns it off.
     ///
     /// When the message RAM does not finish an access in that time, the controller sets
     /// [Interrupts::WATCHDOG]. The longest time, 255, by default: other instances may use the same RAM.
     pub ram_watchdog: u8,
-    /// Enabled or disables the pausing between transmissions
+    /// Enables or disables the transmit pause: after a frame it sent, the node waits two bit times before the next one.
     ///
-    /// This feature looses up burst transmissions coming from a single node and it protects against
-    /// "babbling idiot" scenarios where the application program erroneously requests too many
-    /// transmissions.
+    /// Without it a node with many frames to send wins every arbitration against a higher ID, and the other node waits
+    /// until all of them are sent. The pause costs about 0.5 % of the node's own throughput.
+    ///
+    /// Enabled by default, unlike in the core.
     pub frame_transmit: FrameTransmissionConfig,
     /// Non Isoe Mode
     /// If this is set, the FDCAN uses the CAN FD frame format as specified by the Bosch CAN
@@ -580,11 +582,12 @@ impl FdCanConfig {
         self
     }
 
-    /// Enabled or disables the pausing between transmissions
+    /// Enables or disables the transmit pause: after a frame it sent, the node waits two bit times before the next one.
     ///
-    /// This feature looses up burst transmissions coming from a single node and it protects against
-    /// "babbling idiot" scenarios where the application program erroneously requests too many
-    /// transmissions.
+    /// Without it a node with many frames to send wins every arbitration against a higher ID, and the other node waits
+    /// until all of them are sent. The pause costs about 0.5 % of the node's own throughput.
+    ///
+    /// Enabled by default, unlike in the core.
     #[inline]
     pub const fn set_transmit_pause(mut self, enabled: bool) -> Self {
         self.transmit_pause = enabled;
@@ -671,7 +674,7 @@ impl Default for FdCanConfig {
             nbtr: NominalBitTiming::default(),
             dbtr: DataBitTiming::default(),
             automatic_retransmit: true,
-            transmit_pause: false,
+            transmit_pause: true,
             ram_watchdog: u8::MAX,
             frame_transmit: FrameTransmissionConfig::ClassicCanOnly,
             non_iso_mode: false,

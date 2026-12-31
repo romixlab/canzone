@@ -6,6 +6,10 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 ## [Unreleased]
 
+### Changed
+
+- The transmit pause is on by default: a busy node lets frames with higher IDs through. `set_transmit_pause(false)` turns it off. (X7)
+
 ### Tests
 
 - Two boards sweep the delay compensation offset and show the range that works, at 2, 4 and 8 Mbit/s. (T2)
