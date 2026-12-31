@@ -6,6 +6,8 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 ## [Unreleased]
 
+## [0.7.0] - 2027-01-01
+
 ### Added
 
 - Feature `tx-outcomes`, on by default: without it a G0 or G4 node keeps no outcomes, for less flash. (X4)
