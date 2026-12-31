@@ -533,7 +533,7 @@ mod tests {
     use super::*;
     use crate::NormalOperationMode;
     use crate::config::FdCanConfig;
-    use crate::tx_completion::test_lock::alone;
+    use crate::test_lock::alone;
     use core::cell::Cell;
 
     const INSTANCE: FdCanInstance = FdCanInstance::FdCan1;

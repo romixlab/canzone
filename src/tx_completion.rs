@@ -790,27 +790,13 @@ impl<M: Transmit> FdCan<M> {
     }
 }
 
-/// Host tests run in parallel and share the trackers.
-#[cfg(test)]
-pub(crate) mod test_lock {
-    extern crate std;
-
-    use std::sync::{Mutex, MutexGuard, PoisonError};
-
-    /// For the tests on FDCAN1: a mode change there touches the requests of all its buffers.
-    pub(crate) fn alone() -> MutexGuard<'static, ()> {
-        static LOCK: Mutex<()> = Mutex::new(());
-        LOCK.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::test_lock::alone;
     use super::*;
     use crate::InternalLoopbackMode;
     use crate::PreparedTx;
     use crate::config::FdCanConfig;
+    use crate::test_lock::alone;
     use core::marker::PhantomData;
 
     type Block = [u32; 0x400 / 4];

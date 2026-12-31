@@ -115,6 +115,8 @@ On G0 and G4 `FdCanInstances::new` returns only the instances, and there is no l
 needs `portable-atomic` with its `critical-section` feature in the firmware. All chips need an implementation of
 `critical-section`, which the `cortex-m` crate has.
 
+The default feature `tx-outcomes` keeps how each frame ended. A G0 or G4 node that never asks can go without it (`default-features = false`) and saves about 1 KB of flash. `TxOutcome`, cancelling one frame and `write_tx_buffer_async` are then missing; `cancel_pending` and `tx_pending_count` work the same.
+
 Complete programs for embassy are in [`examples/h7_embassy`](examples/h7_embassy) and
 [`examples/g0_embassy`](examples/g0_embassy). The `loopback` ones need nothing but the board.
 

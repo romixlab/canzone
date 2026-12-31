@@ -25,6 +25,8 @@ test-all:
     cargo test --features h7,asynchronous
     cargo test --features g0,asynchronous
     cargo test --features h7,ttcan
+    cargo test --no-default-features --features g0
+    cargo test --no-default-features --features g4,asynchronous
     cargo test --manifest-path hil/common/Cargo.toml
     cargo test --manifest-path hil/host/Cargo.toml
     cargo run --manifest-path tools/gen-pac/Cargo.toml -- --check
@@ -39,6 +41,8 @@ lint:
     cargo clippy --all-targets --features g4 -- -D warnings
     cargo clippy --all-targets --features h7,stats -- -D warnings
     cargo clippy --all-targets --features h7,ttcan -- -D warnings
+    cargo clippy --all-targets --no-default-features --features g0 -- -D warnings
+    cargo clippy --all-targets --no-default-features --features g4,asynchronous -- -D warnings
     cargo clippy --target thumbv7em-none-eabihf --features h7,embassy -- -D warnings
     cargo clippy --target thumbv7em-none-eabihf --features h7,embassy,stats -- -D warnings
     cargo clippy --target thumbv7em-none-eabihf --no-default-features --features h7 -- -D warnings

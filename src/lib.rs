@@ -44,9 +44,15 @@ pub mod rx_buffer;
 pub mod rx_fifo_config;
 pub mod stats;
 pub mod status;
+#[cfg(test)]
+mod test_lock;
 pub mod timestamp;
 #[cfg(all(feature = "ttcan", feature = "h7"))]
 pub mod ttcan;
+#[cfg(feature = "tx-outcomes")]
+pub mod tx_completion;
+#[cfg(not(feature = "tx-outcomes"))]
+#[path = "tx_untracked.rs"]
 pub mod tx_completion;
 pub mod tx_event;
 pub mod tx_queue_time;
@@ -88,7 +94,9 @@ pub use status::{
     Activity, BusOffState, ErrorCounters, ErrorState, LastErrorCode, ProtocolStatus, StatusReader,
 };
 pub use timestamp::TimestampExtender;
-pub use tx_completion::{TxOutcome, TxPending, TxRequest};
+#[cfg(feature = "tx-outcomes")]
+pub use tx_completion::TxOutcome;
+pub use tx_completion::{TxPending, TxRequest};
 pub use tx_event::{TxEvent, TxEventReader};
 pub use tx_queue_time::TxQueueTimes;
 pub use tx_rx::{RxFrameHeader, TxFrameHeader};
