@@ -6,6 +6,11 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 ## [Unreleased]
 
+### Tests
+
+- Two boards sweep the delay compensation offset and show the range that works, at 2, 4 and 8 Mbit/s. (T2)
+- Two boards measure how long a frame waits behind a busy node, with and without the transmit pause. (X7)
+
 ## [0.6.11] - 2026-12-29
 
 ### Added

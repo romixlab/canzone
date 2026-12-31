@@ -4,6 +4,8 @@
 #   hil/run-bus.sh [scenario ...]      scenarios: frames_129_to_135 frames_135_to_129 soak_129_to_135 soak_135_to_129 standby_quiet ack_missing
 #                                      ids_129_to_135 ids_135_to_129 ids_129_to_135_filtered ids_135_to_129_filtered
 #                                      ttcan (experiment, about 80 s, only when named: B135B is the time master)
+#                                      tdc_129 tdc_135 (sweeps of the delay compensation, about 40 s each, only when named)
+#                                      pause_129 pause_135 (waits of the other board with and without the transmit pause, only when named)
 #
 # `ttcan` alone leaves the relay of B135B as it is, all other scenarios connect its terminator first.
 # Each scenario starts the receiving board first (it waits up to 30 s for its first frame) and starts the sender once the receiver logged RX READY.
@@ -25,8 +27,8 @@ export CARGO_TARGET_THUMBV6M_NONE_EABI_RUNNER="probe-rs run --chip STM32G0B1CEUx
 export CARGO_TARGET_THUMBV7EM_NONE_EABIHF_RUNNER="probe-rs run --chip STM32H725IGKx --probe $B135_PROBE"
 
 # Build both first so flashing starts right after (the receiver's wait is counted from its own start).
-(cd b129 && cargo test --test bus --test id_sweep_bus --test ttcan_bus --no-run -q) || exit 2
-(cd b135 && cargo test --test bus --test id_sweep_bus --test ttcan_bus --no-run -q) || exit 2
+(cd b129 && cargo test --test bus --test id_sweep_bus --test ttcan_bus --test tdc_bus --test tx_pause_bus --no-run -q) || exit 2
+(cd b135 && cargo test --test bus --test id_sweep_bus --test ttcan_bus --test tdc_bus --test tx_pause_bus --no-run -q) || exit 2
 
 # A board keeps running its last test after probe-rs exits (a sender retries unACKed frames forever), so reset
 # both before every run: the other side must not see leftovers.
@@ -89,6 +91,10 @@ for s in ${@:-$all}; do
     ids_129_to_135_filtered) suite=id_sweep_bus scenario $s b135 receive_through_filters b129 send_ids ;;
     ids_135_to_129_filtered) suite=id_sweep_bus scenario $s b129 receive_through_filters b135 send_ids ;;
     ttcan)             suite=ttcan_bus scenario $s b129 follow b135 lead ;;
+    tdc_129) for r in 2m 4m 8m; do suite=tdc_bus scenario ${s}_$r b135 listen_$r b129 sweep_$r; done ;;
+    tdc_135) for r in 2m 4m 8m; do suite=tdc_bus scenario ${s}_$r b129 listen_$r b135 sweep_$r; done ;;
+    pause_129) for p in without with; do suite=tx_pause_bus scenario ${s}_$p b135 wait b129 flood_${p}_pause; done ;;
+    pause_135) for p in without with; do suite=tx_pause_bus scenario ${s}_$p b129 wait b135 flood_${p}_pause; done ;;
     *) echo "unknown scenario $s"; failed=1 ;;
   esac
 done

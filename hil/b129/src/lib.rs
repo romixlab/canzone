@@ -17,7 +17,9 @@ const _: () = assert!(
 use canzone::{ConfigMode, DataBitTiming, FdCan, FdCanInstance, FdCanInstances, NominalBitTiming};
 use embassy_stm32::gpio::{Level, Output, Speed};
 use embassy_stm32::rcc::mux::Fdcansel;
-use embassy_stm32::rcc::{Hse, HseMode, Pll, PllMul, PllPreDiv, PllRDiv, PllSource, Sysclk};
+use embassy_stm32::rcc::{
+    Hse, HseMode, Pll, PllMul, PllPreDiv, PllQDiv, PllRDiv, PllSource, Sysclk,
+};
 use embassy_stm32::time::Hertz;
 use embassy_stm32::{Config, Peripherals};
 
@@ -26,23 +28,28 @@ pub const FDCAN_KERNEL_CLOCK_HZ: u32 = 12_000_000;
 
 /// Clocks used by every test. Also starts the embassy time driver (TIM2).
 pub fn init_clocks() -> Peripherals {
+    init_clocks_with(Fdcansel::HSE)
+}
+
+/// [init_clocks] with the FDCAN kernel clock from the crystal, or 64 MHz from the PLL.
+fn init_clocks_with(fdcan_clock: Fdcansel) -> Peripherals {
     let mut config = Config::default();
     config.rcc.hse = Some(Hse {
         freq: Hertz::mhz(12),
         mode: HseMode::Oscillator,
     });
     // CPU at 64 MHz (12 MHz / 1 * 16 / 3): the RX FIFO has only 3 elements, a slow CPU loses frames of a back to
-    // back burst. The FDCAN kernel clock stays the crystal.
+    // back burst.
     config.rcc.pll = Some(Pll {
         source: PllSource::HSE,
         prediv: PllPreDiv::DIV1,
         mul: PllMul::MUL16,
         divp: None,
-        divq: None,
+        divq: Some(PllQDiv::DIV3),
         divr: Some(PllRDiv::DIV3),
     });
     config.rcc.sys = Sysclk::PLL1_R;
-    config.rcc.mux.fdcansel = Fdcansel::HSE;
+    config.rcc.mux.fdcansel = fdcan_clock;
     embassy_stm32::init(config)
 }
 
@@ -57,7 +64,15 @@ pub struct Board {
 impl Board {
     /// Clocks, FDCAN instances and the transceiver **out of standby** (PC13 low).
     pub fn init() -> Self {
-        let peripherals = init_clocks();
+        Self::with(init_clocks())
+    }
+
+    /// [Self::init] with a kernel clock of 64 MHz, for data phases above 2 Mbit/s.
+    pub fn init_pll() -> Self {
+        Self::with(init_clocks_with(Fdcansel::PLL1_Q))
+    }
+
+    fn with(peripherals: Peripherals) -> Self {
         let instances = defmt::unwrap!(FdCanInstances::new());
         // SAFETY of the static lifetime: the pin is never given back, the board lives for the whole test.
         let pc13 = unsafe { peripherals.PC13.clone_unchecked() };

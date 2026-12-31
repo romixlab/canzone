@@ -84,6 +84,16 @@ name = "ttcan_bus"
 harness = false
 test = false # needs two boards, see hil/run-bus.sh
 
+[[test]]
+name = "tdc_bus"
+harness = false
+test = false # needs two boards, see hil/run-bus.sh
+
+[[test]]
+name = "tx_pause_bus"
+harness = false
+test = false # needs two boards, see hil/run-bus.sh
+
 [dependencies]
 hil-bus-errors = { path = "../bus_errors" }
 hil-common = { path = "../common" }

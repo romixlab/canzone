@@ -27,7 +27,8 @@ mod tests {
     use embassy_time::{Duration, Instant, block_for};
     use hil_b129::{Board, pattern};
 
-    const WIRING: &str = "PB9 (J1-5), PD0 (J2-4), PB13 (J2-17), PB12 (J2-18) on one wire, 1 kOhm to +3V3 (J2-11)";
+    const WIRING: &str =
+        "PB9 (J1-5), PD0 (J2-4), PB13 (J2-17), PB12 (J2-18) on one wire, 1 kOhm to +3V3 (J2-11)";
 
     /// Frames in each direction at each bit rate.
     const FRAMES: usize = 50;
@@ -121,7 +122,12 @@ mod tests {
     }
 
     /// Sends [FRAMES] frames one by one and returns how many arrived intact before the first that did not.
-    fn transfer(from: &mut Node, to: &mut Node, header: fn(Id) -> TxFrameHeader, len: usize) -> usize {
+    fn transfer(
+        from: &mut Node,
+        to: &mut Node,
+        header: fn(Id) -> TxFrameHeader,
+        len: usize,
+    ) -> usize {
         for n in 0..FRAMES {
             let id = id(n as u16 * 41);
             let sent = pattern(n, len);
@@ -253,11 +259,7 @@ mod tests {
         block_for(JOIN_TIME);
         for can in [&mut low, &mut high] {
             let counters = can.error_counters();
-            defmt::assert_eq!(
-                counters.error_logging,
-                0,
-                "single wire FAIL: bus errors"
-            );
+            defmt::assert_eq!(counters.error_logging, 0, "single wire FAIL: bus errors");
         }
         defmt::info!("single wire PASS: 6 frames, the lower IDs first");
     }
