@@ -25,11 +25,11 @@ exact_units = { version = "0.3.0", git = "https://github.com/romixlab/exact_unit
 critical-section = { version = "1.2", features = ["std"] }
 
 [features]
-default = ["defmt", "rcc"]
+default = ["defmt", "rcc", "tx-outcomes"]
 g0 = []
 g4 = []
 l5 = []
-h7 = []
+h7 = ["tx-outcomes"]
 # Built-in clock enable / reset / clock-source check. Disable it when a HAL (e.g. embassy-stm32) owns RCC,
 # then enable and reset the FDCAN clock there and use `FdCanInstances::take`.
 rcc = ["dep:cortex-m"]
@@ -38,5 +38,8 @@ asynchronous = ["dep:embassy-sync"]
 embassy = ["asynchronous"]
 # Frame and error counters (`FdCan::count_events`). The firmware links with `-Tcnt.x`.
 stats = ["dep:cnt"]
+# How each frame ended: `TxOutcome`, the waits for it and cancelling one frame. Always on with `h7`. Without it a
+# `TxRequest` only names its buffer, which saves 1 KB of flash in a bootloader on a Cortex-M0+.
+tx-outcomes = []
 # Experimental: time-triggered CAN in the hardware of FDCAN1, `h7` only. Changes without notice.
 ttcan = []

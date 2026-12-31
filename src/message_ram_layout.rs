@@ -517,6 +517,10 @@ impl TxBufferElement {
 
     /// The frame that [Self::fill] and the data words hold: the header, and the data length that a transmit call takes.
     /// A remote frame leaves `data` alone.
+    #[cfg_attr(
+        not(any(feature = "tx-outcomes", test)),
+        expect(dead_code, reason = "reads back a frame whose request ended")
+    )]
     pub(crate) fn read(&self, data: &mut [u8]) -> Result<(TxFrameHeader, usize), Error> {
         let t0 = self.t0.read();
         let t1 = self.t1.read();

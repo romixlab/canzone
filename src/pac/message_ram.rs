@@ -227,6 +227,10 @@ pub(crate) struct TxBufferElementT0 {
 }
 
 impl TxBufferElementT0 {
+    #[cfg_attr(
+        not(any(feature = "tx-outcomes", test)),
+        expect(dead_code, reason = "reads back a frame whose request ended")
+    )]
     pub(crate) fn frame_id(self) -> Id {
         frame_id(self.xtd(), self.id())
     }

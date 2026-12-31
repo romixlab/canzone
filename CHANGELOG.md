@@ -6,6 +6,14 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 ## [Unreleased]
 
+### Added
+
+- Feature `tx-outcomes`, on by default: without it a G0 or G4 node keeps no outcomes, for less flash. (X4)
+
+### Changed
+
+- A G0 or G4 firmware with `default-features = false` enables `tx-outcomes` to keep `TxOutcome` and cancelling by request. (X4)
+
 ## [0.6.12] - 2026-12-31
 
 ### Changed

@@ -361,7 +361,8 @@ impl<M: Transmit> FdCan<M> {
 
     /// Requests cancellation of every pending transmission without waiting, and returns how many were pending, those
     /// requested a moment ago too. A frame already on the bus still completes (TXBTO) or fails (TXBCF). Each
-    /// [TxRequest] tells its outcome; see [FdCan::abort_blocking] to cancel one frame and wait.
+    /// [TxRequest] tells its outcome; see `FdCan::abort_blocking` to cancel one frame and wait. Both need the feature
+    /// `tx-outcomes`.
     pub fn cancel_pending(&mut self) -> u32 {
         let requested = self.tx_pending().buffers();
         if requested != 0 {

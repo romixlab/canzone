@@ -150,7 +150,7 @@ mod tests {
 
     #[test]
     fn a_later_frame_takes_the_element() {
-        let _alone = crate::tx_completion::test_lock::alone();
+        let _alone = crate::test_lock::alone();
         let instance = FdCanInstance::FdCan1;
         let first = PreparedTx::written(element(instance, 1));
         assert_eq!(first.check(instance), Ok(element(instance, 1)));
@@ -164,7 +164,7 @@ mod tests {
 
     #[test]
     fn instances_do_not_disturb_each_other() {
-        let _alone = crate::tx_completion::test_lock::alone();
+        let _alone = crate::test_lock::alone();
         let prepared = PreparedTx::written(element(FdCanInstance::FdCan1, 0));
         forget(FdCanInstance::FdCan2);
         assert!(prepared.check(FdCanInstance::FdCan1).is_ok());
