@@ -2,13 +2,11 @@ use crate::Id;
 use crate::fdcan::Receive;
 use crate::fdcan::Transmit;
 use crate::message_ram_layout::RxFifo;
-#[cfg(feature = "h7")]
 use crate::message_ram_layout::TxBufferIdx;
 use crate::pac::fdcan::Fdcan;
 use crate::pac::message_ram::{Esi, FrameFormat};
 use crate::pac::message_ram::{RxElementR0, RxElementR1, dlc_to_len};
 use crate::rx_fifo_config::{always, take_element};
-#[cfg(feature = "h7")]
 use crate::tx_completion;
 use crate::tx_completion::TxRequest;
 use crate::{Error, FdCan, FdCanInstance};
@@ -344,6 +342,25 @@ impl<M: Transmit> FdCan<M> {
         // The requests first: one that ends in between has left the free level too.
         self.tx_pending().buffers() & elements == 0
             && u32::from(self.can.txfqs().read().tffl()) == elements.count_ones()
+    }
+
+    /// The element of the TX FIFO that the next frame is written to (TXFQS.TFQPI): [FdCan::transmit] and
+    /// [FdCan::prepare_transmit] take this one. `None` when they would fail with [Error::TxQueueFull], as the index
+    /// means nothing in a full FIFO (RM0444 Rev 6, "Tx queue").
+    ///
+    /// For a driver that [reads cancelled frames back](FdCan::read_tx_frame): only the frame in this element has to be
+    /// read before the next one is written. Compare it with [TxRequest::buffer].
+    ///
+    /// It holds until the next request, also one of an [armed](FdCan::arm_transmit) frame: "an add request increments the
+    /// put index to the next free Tx FIFO element" (RM0444 Rev 6, "Tx FIFO"). A cancellation moves the get index, and the
+    /// manual names no effect on this one. Its effect on TXFQS can be delayed, so ask after the cancellations ended and
+    /// [FdCan::tx_fifo_is_empty]. In the queue mode the index would move in the same way, but this driver doesn't use that
+    /// mode.
+    pub fn tx_fifo_put_index(&self) -> Option<TxBufferIdx> {
+        if self.tx_queue_is_full() {
+            return None;
+        }
+        tx_completion::free_fifo_element(self.can, self.instance).ok()
     }
 
     /// Frames requested and not finished yet, in the FIFO and in dedicated buffers, with the one on the bus.

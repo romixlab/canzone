@@ -1336,6 +1336,46 @@ mod tests {
         assert_eq!(free_fifo_element(can, instance), Err(Error::TxQueueFull));
     }
 
+    #[test]
+    fn put_index_is_the_element_of_the_next_frame() {
+        let _alone = alone();
+        let mut block = [0; 0x400 / 4];
+        let can = registers(&mut block);
+        let instance = FdCanInstance::FdCan1;
+        let mut driver = driver(can, instance);
+        #[cfg(feature = "h7")]
+        {
+            driver.config.layout.tx_fifo_or_queue_len = 3;
+        }
+        can.txfqs().modify(|w| w.set_tfqpi(1));
+        let element = buffer(instance, 1);
+        assert_eq!(driver.tx_fifo_put_index(), Some(element));
+
+        // late: it still points at the element just requested
+        let request = request(can, element).expect("element is free");
+        core_takes(can);
+        assert_eq!(driver.tx_fifo_put_index(), None);
+        can.txfqs().modify(|w| w.set_tfqpi(2));
+        assert_eq!(driver.tx_fifo_put_index(), Some(buffer(instance, 2)));
+
+        // full, whatever the index says
+        can.txfqs().modify(|w| w.set_tfqf(true));
+        assert_eq!(driver.tx_fifo_put_index(), None);
+        can.txfqs().modify(|w| w.set_tfqf(false));
+
+        // every element holds a cancelled frame, and the index is on one of them
+        core_ends(can, 1, false, true);
+        can.txfqs().modify(|w| w.set_tfqpi(1));
+        assert_eq!(request.outcome_in(can), Ok(Some(TxOutcome::NotSent)));
+        assert_eq!(driver.tx_fifo_put_index(), Some(request.buffer()));
+
+        let armed = driver.arm_transmit(PreparedTx::written(element));
+        let armed = armed.expect("the element is free");
+        assert_eq!(driver.tx_fifo_put_index(), None, "the DMA may request it");
+        assert!(driver.call_off_transmit(armed).is_ok());
+        assert_eq!(driver.tx_fifo_put_index(), Some(element));
+    }
+
     /// The waits, on the third instance: a wake reaches every waiting task of the instance.
     #[cfg(all(feature = "asynchronous", feature = "h7"))]
     mod waits {
