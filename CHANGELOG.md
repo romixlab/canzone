@@ -6,6 +6,8 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 ## [Unreleased]
 
+## [0.7.1] - 2027-01-01
+
 ### Added
 
 - `FdCan::tx_fifo_put_index` names the TX FIFO element of the next frame: a cancelled frame there is read first. (X2)
