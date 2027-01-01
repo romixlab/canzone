@@ -15,7 +15,7 @@ mod tests {
     use embassy_stm32::gpio::Flex;
     use hil_b135::Board;
 
-    use crate::single_wire::{listen, send};
+    use crate::single_wire::{listen, listen_numbered, send, send_numbered};
 
     fn config(board: &mut Board) -> FdCan<ConfigMode> {
         // the board ties PB3 to TX and PA7 to RX, and PB3 leaves the reset as an output of the debugger
@@ -73,5 +73,19 @@ mod tests {
     #[timeout(90)]
     fn listen_known(mut board: Board) {
         listen(config(&mut board));
+    }
+
+    /// For an error injector on the wire, about 5 minutes.
+    #[test]
+    #[timeout(340)]
+    fn send_for_injector(mut board: Board) {
+        send_numbered(config(&mut board));
+    }
+
+    /// For an error injector on the wire, about 5 minutes.
+    #[test]
+    #[timeout(340)]
+    fn listen_for_injector(mut board: Board) {
+        listen_numbered(config(&mut board));
     }
 }
