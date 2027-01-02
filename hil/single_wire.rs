@@ -10,8 +10,14 @@ use canzone::{
 };
 use embassy_time::{Duration, Instant, block_for};
 
-/// How long a run lasts.
-const RUN: Duration = Duration::from_secs(40);
+/// How many known frames a run sends.
+const KNOWN: u32 = 2_000;
+/// How long a listener waits for the first frame: the other board is flashed meanwhile.
+const FIRST_WAIT: Duration = Duration::from_secs(30);
+/// How long it waits for each further one.
+const NEXT_WAIT: Duration = Duration::from_secs(1);
+/// How many frames each of two boards sends against the other.
+const CONTENDED: u32 = 20_000;
 /// Data bytes of the frames, one after another: CRC-17 up to 16, CRC-21 above.
 const LENGTHS: [usize; 8] = [0, 1, 8, 12, 16, 20, 32, 64];
 
@@ -42,66 +48,62 @@ fn leave<M: canzone::Operating>(can: FdCan<M>) {
     defmt::unwrap!(can.into_config_mode().map_err(|(e, _)| e));
 }
 
-/// Sends a frame every 5 ms: identifier 0x100 plus the index of its length, without and with the bit rate switch.
+/// The known frame `number`: identifier 0x100 plus the index of its length, three of four rounds with the bit rate switch.
+fn known(number: u32) -> (TxFrameHeader, usize) {
+    let at = number as usize;
+    let header = TxFrameHeader {
+        frame_format: FrameFormat::FD,
+        id: Id::Standard(defmt::unwrap!(StandardId::new(
+            0x100 + (at % LENGTHS.len()) as u16
+        ))),
+        bit_rate_switching: at / LENGTHS.len() % 4 != 3,
+        error_state: Esi::EsiDependsOnErrorPassive,
+        remote: false,
+        marker: None,
+    };
+    (header, LENGTHS[at % LENGTHS.len()])
+}
+
+/// Sends the known frames, one every 5 ms. Each has to get out at the first attempt.
 pub fn send(mut can: FdCan<ConfigMode>) {
     configure(&mut can);
     let mut can = defmt::unwrap!(can.into_normal().map_err(|(e, _)| e));
-    let end = Instant::now() + RUN;
-    let (mut number, mut refused) = (0_u32, 0_u32);
-    while Instant::now() < end {
-        let at = number as usize;
-        let length = LENGTHS[at % LENGTHS.len()];
-        let header = TxFrameHeader {
-            frame_format: FrameFormat::FD,
-            id: Id::Standard(defmt::unwrap!(StandardId::new(
-                0x100 + (at % LENGTHS.len()) as u16
-            ))),
-            bit_rate_switching: at / LENGTHS.len() % 4 != 3,
-            error_state: Esi::EsiDependsOnErrorPassive,
-            remote: false,
-            marker: None,
-        };
-        if can.transmit(header, &pattern(number)[..length]).is_ok() {
-            number += 1;
-        } else {
-            refused += 1;
-        }
+    let mut errors = 0;
+    for number in 0..KNOWN {
+        let (header, length) = known(number);
+        defmt::unwrap!(can.transmit(header, &pattern(number)[..length]));
         block_for(Duration::from_millis(5));
+        errors += log_errors(&mut can, number);
     }
-    defmt::info!(
-        "sent {} refused {} {} {}",
-        number,
-        refused,
-        can.protocol_status(),
-        can.error_counters()
-    );
+    defmt::info!("sent {} {}", KNOWN, can.error_counters());
+    defmt::assert!(can.tx_fifo_is_empty(), "a frame was not acknowledged");
+    defmt::assert_eq!(errors, 0, "bus errors");
     leave(can);
 }
 
-/// Acknowledges the frames and checks their data.
+/// Acknowledges the known frames and checks each one: none may be missing, twice or changed.
 pub fn listen(mut can: FdCan<ConfigMode>) {
     configure(&mut can);
     let mut can = defmt::unwrap!(can.into_normal().map_err(|(e, _)| e));
-    let end = Instant::now() + RUN + Duration::from_secs(15);
-    let (mut good, mut wrong) = (0_u32, 0_u32);
+    defmt::info!("RX READY");
     let mut data = [0; 64];
-    while Instant::now() < end {
+    let mut last = Instant::now();
+    let mut number = 0;
+    while number < KNOWN {
+        let limit = if number == 0 { FIRST_WAIT } else { NEXT_WAIT };
+        defmt::assert!(last.elapsed() < limit, "no frame {}", number);
         let Some((header, _)) = defmt::unwrap!(can.receive_fifo(RxFifo::Fifo0, &mut data)) else {
             continue;
         };
+        last = Instant::now();
+        let (sent, length) = known(number);
         let data = &data[..usize::from(header.len)];
-        let counts = data
-            .windows(2)
-            .all(|pair| pair[1] == pair[0].wrapping_add(1));
-        if counts { good += 1 } else { wrong += 1 }
+        defmt::assert!(header.id == sent.id, "identifier of frame {}", number);
+        defmt::assert_eq!(data, &pattern(number)[..length], "frame {}", number);
+        number += 1;
     }
-    defmt::info!(
-        "good {} wrong {} {} {}",
-        good,
-        wrong,
-        can.protocol_status(),
-        can.error_counters()
-    );
+    defmt::info!("got {} {}", number, can.error_counters());
+    defmt::assert_eq!(can.error_counters().receive, 0, "receive errors");
     leave(can);
 }
 
@@ -113,10 +115,10 @@ fn numbered(number: u32) -> [u8; NUMBERED_LEN] {
     data
 }
 
-fn numbered_header() -> TxFrameHeader {
+fn numbered_header(id: u16) -> TxFrameHeader {
     TxFrameHeader {
         frame_format: FrameFormat::FD,
-        id: Id::Standard(defmt::unwrap!(StandardId::new(NUMBERED_ID))),
+        id: Id::Standard(defmt::unwrap!(StandardId::new(id))),
         bit_rate_switching: true,
         error_state: Esi::EsiDependsOnErrorPassive,
         remote: false,
@@ -150,7 +152,7 @@ fn log_errors<M>(can: &mut FdCan<M>, near: u32) -> u32 {
 pub fn send_numbered(mut can: FdCan<ConfigMode>) {
     configure(&mut can);
     let mut can = defmt::unwrap!(can.into_normal().map_err(|(e, _)| e));
-    let header = numbered_header();
+    let header = numbered_header(NUMBERED_ID);
     let start = Instant::now();
     let (mut number, mut refused, mut errors) = (0_u32, 0_u32, 0_u32);
     let mut next = start;
@@ -294,15 +296,24 @@ pub fn listen_numbered(mut can: FdCan<ConfigMode>) {
 }
 
 /// Sends numbered frames as fast as the bus takes them, against another sender, and checks what that one sends.
-pub fn send_against(mut can: FdCan<ConfigMode>) {
+///
+/// With the transmit pause the controller waits two bit times after each of its frames. Another node can start then,
+/// whatever its identifier is. Without it, the higher priority gets the whole bus.
+pub fn send_against(mut can: FdCan<ConfigMode>, transmit_pause: bool) {
     configure(&mut can);
+    can.set_transmit_pause(transmit_pause);
     let mut can = defmt::unwrap!(can.into_normal().map_err(|(e, _)| e));
-    let header = numbered_header();
+    let header = numbered_header(NUMBERED_ID);
     let start = Instant::now();
     let (mut received, mut number, mut errors) = (Received::new(), 0_u32, 0_u32);
+    // how often no frame waited when the next one came, and how often all places were taken
+    let (mut empty, mut full) = (0_u32, 0_u32);
     while start.elapsed() < NUMBERED_RUN {
+        empty += u32::from(can.tx_fifo_is_empty());
         if can.transmit(header, &numbered(number)).is_ok() {
             number += 1;
+        } else {
+            full += 1;
         }
         errors += log_errors(&mut can, number);
         received.poll(&mut can);
@@ -314,6 +325,59 @@ pub fn send_against(mut can: FdCan<ConfigMode>) {
     }
     errors += log_errors(&mut can, number);
     received.log();
-    defmt::info!("sent {} errors {} {}", number, errors, can.error_counters());
+    defmt::info!(
+        "sent {} empty {} full {} errors {} {}",
+        number,
+        empty,
+        full,
+        errors,
+        can.error_counters()
+    );
+    leave(can);
+}
+
+/// Two boards send numbered frames at the same time, each with its identifier, and check those of the other.
+pub fn contend(mut can: FdCan<ConfigMode>, own: u16, other: u16) {
+    configure(&mut can);
+    let mut can = defmt::unwrap!(can.into_normal().map_err(|(e, _)| e));
+    defmt::info!("RX READY");
+    let header = numbered_header(own);
+    let (mut theirs, mut number) = (Sequence::new(other), 0);
+    let mut data = [0; 64];
+    let mut last = Instant::now();
+    // a second of silence ends it: the other board may still need the acknowledge
+    while last.elapsed()
+        < if theirs.got == 0 {
+            FIRST_WAIT
+        } else {
+            NEXT_WAIT
+        }
+    {
+        if number < CONTENDED && can.transmit(header, &numbered(number)).is_ok() {
+            number += 1;
+        }
+        if let Some((header, _)) = defmt::unwrap!(can.receive_fifo(RxFifo::Fifo0, &mut data)) {
+            last = Instant::now();
+            theirs.take(&data[..usize::from(header.len)]);
+        }
+    }
+    defmt::info!(
+        "sent {} got {} {}",
+        number,
+        theirs.got,
+        can.error_counters()
+    );
+    defmt::assert_eq!(number, CONTENDED, "not all frames taken");
+    defmt::assert!(can.tx_fifo_is_empty(), "a frame was not acknowledged");
+    defmt::assert_eq!(
+        (theirs.got, theirs.expected),
+        (CONTENDED, Some(CONTENDED)),
+        "frames of the other board"
+    );
+    defmt::assert_eq!(
+        (theirs.twice, theirs.missing, theirs.wrong),
+        (0, 0, 0),
+        "twice, missing, wrong"
+    );
     leave(can);
 }
