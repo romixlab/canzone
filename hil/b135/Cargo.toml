@@ -10,6 +10,10 @@ test = false
 harness = false
 
 [[test]]
+name = "single_wire_bus"
+harness = false
+
+[[test]]
 name = "loopback"
 harness = false
 

@@ -6,6 +6,10 @@ All notable changes to this crate are recorded here, newest first. The format fo
 
 ## [Unreleased]
 
+### Tests
+
+- Hardware tests of two boards on one open-drain wire: known frames each way, and both sending at once. (Q4a)
+
 ## [0.7.1] - 2027-01-01
 
 ### Added
