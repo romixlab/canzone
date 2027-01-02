@@ -37,6 +37,11 @@ fn configure(can: &mut FdCan<ConfigMode>) {
     can.set_frame_transmit(FrameTransmissionConfig::AllowFdCanAndBRS);
 }
 
+/// Takes the node off the bus. It would go on to acknowledge after the test, and a board alone would look answered.
+fn leave<M: canzone::Operating>(can: FdCan<M>) {
+    defmt::unwrap!(can.into_config_mode().map_err(|(e, _)| e));
+}
+
 /// Sends a frame every 5 ms: identifier 0x100 plus the index of its length, without and with the bit rate switch.
 pub fn send(mut can: FdCan<ConfigMode>) {
     configure(&mut can);
@@ -70,6 +75,7 @@ pub fn send(mut can: FdCan<ConfigMode>) {
         can.protocol_status(),
         can.error_counters()
     );
+    leave(can);
 }
 
 /// Acknowledges the frames and checks their data.
@@ -96,6 +102,7 @@ pub fn listen(mut can: FdCan<ConfigMode>) {
         can.protocol_status(),
         can.error_counters()
     );
+    leave(can);
 }
 
 /// Data of the frame `number`.
@@ -104,6 +111,17 @@ fn numbered(number: u32) -> [u8; NUMBERED_LEN] {
     data.copy_from_slice(&pattern(number)[..NUMBERED_LEN]);
     data[..4].copy_from_slice(&number.to_le_bytes());
     data
+}
+
+fn numbered_header() -> TxFrameHeader {
+    TxFrameHeader {
+        frame_format: FrameFormat::FD,
+        id: Id::Standard(defmt::unwrap!(StandardId::new(NUMBERED_ID))),
+        bit_rate_switching: true,
+        error_state: Esi::EsiDependsOnErrorPassive,
+        remote: false,
+        marker: None,
+    }
 }
 
 /// Logs the bus errors since the last call, with the number of the frame they are near to. Reading clears them in the
@@ -132,14 +150,7 @@ fn log_errors<M>(can: &mut FdCan<M>, near: u32) -> u32 {
 pub fn send_numbered(mut can: FdCan<ConfigMode>) {
     configure(&mut can);
     let mut can = defmt::unwrap!(can.into_normal().map_err(|(e, _)| e));
-    let header = TxFrameHeader {
-        frame_format: FrameFormat::FD,
-        id: Id::Standard(defmt::unwrap!(StandardId::new(NUMBERED_ID))),
-        bit_rate_switching: true,
-        error_state: Esi::EsiDependsOnErrorPassive,
-        remote: false,
-        marker: None,
-    };
+    let header = numbered_header();
     let start = Instant::now();
     let (mut number, mut refused, mut errors) = (0_u32, 0_u32, 0_u32);
     let mut next = start;
@@ -163,51 +174,146 @@ pub fn send_numbered(mut can: FdCan<ConfigMode>) {
         errors,
         can.error_counters()
     );
+    leave(can);
 }
 
-/// Acknowledges the numbered frames and logs each one that comes twice, each hole and each bus error.
-pub fn listen_numbered(mut can: FdCan<ConfigMode>) {
-    configure(&mut can);
-    let mut can = defmt::unwrap!(can.into_normal().map_err(|(e, _)| e));
-    let start = Instant::now();
-    let (mut got, mut twice, mut missing, mut wrong, mut errors) =
-        (0_u32, 0_u32, 0_u32, 0_u32, 0_u32);
-    let mut expected = None;
-    let mut data = [0; 64];
-    while start.elapsed() < NUMBERED_RUN + Duration::from_secs(20) {
-        errors += log_errors(&mut can, expected.unwrap_or(0));
-        let Some((header, _)) = defmt::unwrap!(can.receive_fifo(RxFifo::Fifo0, &mut data)) else {
-            continue;
-        };
-        let data = &data[..usize::from(header.len)];
+/// The numbered frames of one identifier, as they were received.
+struct Sequence {
+    id: u16,
+    expected: Option<u32>,
+    got: u32,
+    twice: u32,
+    missing: u32,
+    wrong: u32,
+}
+
+impl Sequence {
+    fn new(id: u16) -> Self {
+        Self {
+            id,
+            expected: None,
+            got: 0,
+            twice: 0,
+            missing: 0,
+            wrong: 0,
+        }
+    }
+
+    /// Counts a frame, and logs one that comes twice, a hole or wrong data.
+    fn take(&mut self, data: &[u8]) {
         let number = data
             .first_chunk()
             .map_or(0, |bytes| u32::from_le_bytes(*bytes));
         if data != numbered(number) {
-            wrong += 1;
-            defmt::info!("wrong data {=[u8]:02x}", data);
-            continue;
+            self.wrong += 1;
+            defmt::info!("{:03x} wrong data {=[u8]:02x}", self.id, data);
+            return;
         }
-        got += 1;
-        let next = expected.unwrap_or(number);
+        self.got += 1;
+        let next = self.expected.unwrap_or(number);
         if number < next {
-            twice += 1;
-            defmt::info!("again {}", number);
-        } else {
-            if number > next {
-                missing += number - next;
-                defmt::info!("hole {} to {}", next, number - 1);
-            }
-            expected = Some(number + 1);
+            self.twice += 1;
+            defmt::info!("{:03x} again {}", self.id, number);
+            return;
+        }
+        if number > next {
+            self.missing += number - next;
+            defmt::info!("{:03x} hole {} to {}", self.id, next, number - 1);
+        }
+        self.expected = Some(number + 1);
+    }
+}
+
+/// What came in: one sequence for each sender, and the frames of other identifiers.
+struct Received {
+    sequences: [Sequence; 3],
+    others: u32,
+}
+
+impl Received {
+    fn new() -> Self {
+        Self {
+            sequences: [NUMBERED_ID - 1, NUMBERED_ID, NUMBERED_ID + 1].map(Sequence::new),
+            others: 0,
         }
     }
-    defmt::info!(
-        "got {} twice {} missing {} wrong {} errors {} {}",
-        got,
-        twice,
-        missing,
-        wrong,
-        errors,
-        can.error_counters()
-    );
+
+    /// Takes the next frame, if there is one.
+    fn poll<M: canzone::fdcan::Receive>(&mut self, can: &mut FdCan<M>) {
+        let mut data = [0; 64];
+        let Some((header, _)) = defmt::unwrap!(can.receive_fifo(RxFifo::Fifo0, &mut data)) else {
+            return;
+        };
+        let sequence = self
+            .sequences
+            .iter_mut()
+            .find(|one| StandardId::new(one.id).map(Id::Standard) == Some(header.id));
+        match sequence {
+            Some(sequence) => sequence.take(&data[..usize::from(header.len)]),
+            None => self.others += 1,
+        }
+    }
+
+    /// The number of the next frame of any sender, to place an error.
+    fn near(&self) -> u32 {
+        self.sequences
+            .iter()
+            .filter_map(|one| one.expected)
+            .max()
+            .unwrap_or(0)
+    }
+
+    fn log(&self) {
+        for one in &self.sequences {
+            defmt::info!(
+                "{:03x} got {} twice {} missing {} wrong {}",
+                one.id,
+                one.got,
+                one.twice,
+                one.missing,
+                one.wrong
+            );
+        }
+        defmt::info!("other identifiers {}", self.others);
+    }
+}
+
+/// Acknowledges the numbered frames of up to three senders and checks each sequence. Logs each bus error.
+pub fn listen_numbered(mut can: FdCan<ConfigMode>) {
+    configure(&mut can);
+    let mut can = defmt::unwrap!(can.into_normal().map_err(|(e, _)| e));
+    let start = Instant::now();
+    let (mut received, mut errors) = (Received::new(), 0_u32);
+    while start.elapsed() < NUMBERED_RUN + Duration::from_secs(20) {
+        errors += log_errors(&mut can, received.near());
+        received.poll(&mut can);
+    }
+    received.log();
+    defmt::info!("errors {} {}", errors, can.error_counters());
+    leave(can);
+}
+
+/// Sends numbered frames as fast as the bus takes them, against another sender, and checks what that one sends.
+pub fn send_against(mut can: FdCan<ConfigMode>) {
+    configure(&mut can);
+    let mut can = defmt::unwrap!(can.into_normal().map_err(|(e, _)| e));
+    let header = numbered_header();
+    let start = Instant::now();
+    let (mut received, mut number, mut errors) = (Received::new(), 0_u32, 0_u32);
+    while start.elapsed() < NUMBERED_RUN {
+        if can.transmit(header, &numbered(number)).is_ok() {
+            number += 1;
+        }
+        errors += log_errors(&mut can, number);
+        received.poll(&mut can);
+    }
+    // the frames that still wait, and the last ones of the other sender
+    let end = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < end {
+        received.poll(&mut can);
+    }
+    errors += log_errors(&mut can, number);
+    received.log();
+    defmt::info!("sent {} errors {} {}", number, errors, can.error_counters());
+    leave(can);
 }
